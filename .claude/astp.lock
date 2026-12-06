@@ -1,7 +1,12 @@
 {
   "bundles": {
     "agreement": {
-      "declined": [],
+      "declined": [
+        "skills/settup-git",
+        "skills/settup-glossary",
+        "skills/settup-release",
+        "skills/settup-working-agreement"
+      ],
       "source": "gh:fozy-labs/astp",
       "resolvedCommit": "c3a52752a4e59343ed8b4ef8bed5f4888bbbe262",
       "units": {
@@ -17,26 +22,6 @@
         },
         "skills/retro": {
           "hash": "8f2823cffbb3294c1d18e91985de4b5720dd3d74b1d009e4570683e4a6f2b427",
-          "kind": "skill",
-          "version": "3.0.0"
-        },
-        "skills/settup-git": {
-          "hash": "d8f95274d8301e5f07e417ff6c0acb747a19eb9a6be9a63260c80b14ed754b47",
-          "kind": "skill",
-          "version": "3.0.0"
-        },
-        "skills/settup-glossary": {
-          "hash": "5cacae2c78f065d2ecac5004f81ea074e7034e9671d4f7ebfdde5b46b0c0dfcf",
-          "kind": "skill",
-          "version": "3.0.0"
-        },
-        "skills/settup-release": {
-          "hash": "30afe54ba49a6458fee882205aa8de789a7fe3180f55d835d714c9d555f1299f",
-          "kind": "skill",
-          "version": "3.0.0"
-        },
-        "skills/settup-working-agreement": {
-          "hash": "4e503c1564602d513b183e729dae112d55025cd822ef9dc78b33810ba38cdc18",
           "kind": "skill",
           "version": "3.0.0"
         }
