@@ -1,74 +1,58 @@
 {
   "bundles": {
     "agreement": {
-      "declined": [],
+      "declined": [
+        "skills/settup-git",
+        "skills/settup-glossary",
+        "skills/settup-release",
+        "skills/settup-working-agreement"
+      ],
       "source": "gh:fozy-labs/astp",
+      "resolvedCommit": "c3a52752a4e59343ed8b4ef8bed5f4888bbbe262",
       "units": {
-        "rules/working-agreement.md": {
-          "hash": "fd269b1b93b718a2ffb4d583db4085007af5219111cf2e2c7a7ef2cc50e42b36",
-          "kind": "file",
-          "version": "1.2.0",
-          "blocks": {
-            "rules/working-agreement.md#claude_md_files": "592f63df",
-            "rules/working-agreement.md#decisions": "fd324b02",
-            "rules/working-agreement.md#git_co_authored_by": "b88979c7",
-            "rules/working-agreement.md#principles": "72f97f6d",
-            "rules/working-agreement.md#reading_messages": "303fa4f7",
-            "rules/working-agreement.md#tests": "d6127e76",
-            "rules/working-agreement.md#writing_for_user": "8374f493"
-          },
-          "declinedBlocks": []
-        },
         "skills/communication": {
-          "hash": "dff5a3062e7bca3eaee99549ba7729210a679025c842d0aa6450d0fddc0f7cbb",
+          "hash": "a5f0abdb082270ff2c9b8178b43f118b1b1f12b0568497b76d9e2170a90f74c9",
           "kind": "skill",
-          "version": "1.2.0"
+          "version": "3.0.0"
+        },
+        "skills/git": {
+          "hash": "fb7e3513f1e5b3a8ace77e9539e9b10b80df23400082880b2a2aede4c86d82a9",
+          "kind": "skill",
+          "version": "3.0.0"
         },
         "skills/retro": {
-          "hash": "4894c2ede04cc61215a1ca8de5b68c1c39f89daa5df369941c49f842d7e3b500",
+          "hash": "8f2823cffbb3294c1d18e91985de4b5720dd3d74b1d009e4570683e4a6f2b427",
           "kind": "skill",
-          "version": "1.2.0"
+          "version": "3.0.0"
         }
       }
     },
     "astp": {
       "declined": [],
       "source": "gh:fozy-labs/astp",
+      "resolvedCommit": "c3a52752a4e59343ed8b4ef8bed5f4888bbbe262",
       "units": {
         "skills/astp": {
-          "hash": "0244c0b17030280868d13e548bfe0e4d5bf8d8c725ad84e0523d22aa4212d7a1",
+          "hash": "da83214d68e7a00b03ebb4858720c0c3233685c40f343f327f9ecca1139b1622",
           "kind": "skill",
-          "version": "1.0.4"
-        }
-      }
-    },
-    "design": {
-      "declined": [],
-      "source": "gh:fozy-labs/astp",
-      "units": {
-        "skills/design-derivation": {
-          "hash": "0e86e774a6837009ab7ddf07554d852414ee84858627c20905e9a44c6561970c",
-          "kind": "skill",
-          "version": "1.0.1"
+          "version": "3.0.0"
         }
       }
     },
     "docs": {
-      "declined": [],
+      "declined": [
+        "skills/statechart-craft"
+      ],
       "source": "gh:fozy-labs/astp",
+      "resolvedCommit": "c3a52752a4e59343ed8b4ef8bed5f4888bbbe262",
       "units": {
         "skills/markdown-craft": {
-          "hash": "fc96d72d75c03cf02bc01deae66ed99fc13e7e4669a8b614f5617e58e4305dac",
+          "hash": "aaa4f3ac8c2ec9362d6a16424a1789aa0bfb8ad8f67bff30aefe40111ca7f1ed",
           "kind": "skill",
-          "version": "1.3.3"
-        },
-        "skills/statechart-craft": {
-          "hash": "0a571dd6727f704cc3c7b923c2825b6f169c440914bc02b6bb5947e017cd3c18",
-          "kind": "skill",
-          "version": "1.3.3"
+          "version": "2.0.0"
         }
       }
     }
   },
-  "schemaVersion": 1
+  "schemaVersion": 2
 }
