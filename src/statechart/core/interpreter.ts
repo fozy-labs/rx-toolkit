@@ -465,7 +465,7 @@ function selectNodeTransition<TContext extends MachineContext, TEvent extends Ev
 ): readonly Transition<TContext, TEvent>[] | undefined {
     for (const candidate of getCandidates(node, event.type)) {
         const { guard } = candidate;
-        let passed = false;
+        let passed: boolean;
         try {
             passed = guard === null || evaluateGuard(guard, { context: state.context, event }, model, state, scope);
         } catch (error) {
