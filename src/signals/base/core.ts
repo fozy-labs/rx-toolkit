@@ -2022,7 +2022,7 @@ export function writeProducer(node: Producer): Watcher | null {
     globalVersion++;
     batchDepth++;
     cycleWatcher = null;
-    let cycle: Watcher | null = null;
+    let cycle: Watcher | null;
     try {
         notifyTargets(node);
         cycle = cycleWatcher;

@@ -466,8 +466,8 @@ export class unstable_Statechart<
         this._cycleDetected = false;
         let segment: (() => void) | null = body;
         while (segment) {
-            let failure: { error: unknown } | null = null;
-            let restart = false;
+            let failure: { error: unknown } | null;
+            let restart: boolean;
             this._processing = true;
             try {
                 flush(segment);

@@ -1,7 +1,8 @@
-import sharedConfig from "@fozy-labs/js-configs/eslint";
+import fozy from "@fozy-labs/js-configs/eslint";
+import { defineConfig } from "eslint/config";
 
-export default [
-    ...sharedConfig,
+export default defineConfig(
+    { extends: [fozy.configs.base] },
     {
         languageOptions: {
             parserOptions: {
@@ -42,4 +43,4 @@ export default [
         },
     },
     { ignores: ["apps/", "src/**/__tests__/**"] },
-];
+);
