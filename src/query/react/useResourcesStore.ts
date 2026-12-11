@@ -122,7 +122,7 @@ function isRenderable(states: readonly TAnyState[]): boolean {
     return states.every((state) => state.hasData) || states.some(isFailedWithNothingToShow);
 }
 
-function isFailedWithNothingToShow(state: TAnyState): boolean {
+export function isFailedWithNothingToShow(state: TAnyState): boolean {
     return state.status === "error" && !state.hasData;
 }
 
@@ -247,8 +247,8 @@ export class ResourcesStore {
      * One subscription to {@link state$} holds every slot's entry until the
      * whole set settles — a wait per clutch would release a fast slot's
      * entry long before the slowest one settles, and a short `retentionTime`
-     * would evict it. A settle keeps every entry with data for the retried
-     * render, as a single clutch does.
+     * would evict it. Once the wait settles, entries with data or a failure
+     * get the same eviction grace period as a single clutch.
      */
     whenSettled(): Promise<void> {
         if (this._whenSettled !== null) return this._whenSettled;
@@ -260,26 +260,15 @@ export class ResourcesStore {
         const keep = (states: readonly TAnyState[]): void => {
             states.forEach((state, index) => {
                 const clutch = this._slots[index].clutch;
-                if (state.hasData && clutch instanceof ResourceClutch) clutch._keepSettled();
+                if ((state.hasData || isFailedWithNothingToShow(state)) && clutch instanceof ResourceClutch) {
+                    clutch._keepSettled();
+                }
             });
         };
 
         const promise = firstValueFrom(this.state$.obs.pipe(first(isRenderable), tap(keep))).then(settle, settle);
         this._whenSettled = promise;
         return promise;
-    }
-
-    /** The slots that failed with nothing to show, in slot order. */
-    failures(states: readonly TAnyState[]): { clutch: TAnyClutch; error: unknown }[] {
-        const failures: { clutch: TAnyClutch; error: unknown }[] = [];
-        const seen = new Set<string>();
-        states.forEach((state, index) => {
-            const { clutch, clutchKey } = this._slots[index];
-            if (clutch === null || seen.has(clutchKey!) || !isFailedWithNothingToShow(state)) return;
-            seen.add(clutchKey!);
-            failures.push({ clutch, error: state.error });
-        });
-        return failures;
     }
 
     /**

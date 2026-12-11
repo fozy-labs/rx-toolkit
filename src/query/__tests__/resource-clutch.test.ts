@@ -947,7 +947,7 @@ describe("ResourceClutch.whenSettled", () => {
         await expect(t.clutch.whenSettled()).resolves.toBeUndefined();
     });
 
-    describe("keeps the entry for 5 s after a settle on data", () => {
+    describe("keeps the entry for 5 s after a settle", () => {
         function settledOnEvictingResource(queryFn: (n: number) => Promise<string> = async (n) => `d-${n}`) {
             const resource = new Resource<number, string>({
                 retentionTime: 0,
@@ -1004,12 +1004,17 @@ describe("ResourceClutch.whenSettled", () => {
             expect(resource.getEntry(1)).toBeNull();
         });
 
-        it("a failure with nothing to show is not kept: the policy stands", async () => {
+        it("keeps a failure with nothing to show for 5 s without holding it", async () => {
+            const failure = new Error("boom");
             const { resource, settled } = settledOnEvictingResource(async () => {
-                throw new Error("boom");
+                throw failure;
             });
             await settled;
 
+            await vi.advanceTimersByTimeAsync(4999);
+            const entry = resource.getEntry(1);
+            expect(entry?.peek().error).toBe(failure);
+            expect(entry?.isMelting).toBe(true);
             await vi.advanceTimersByTimeAsync(1);
             expect(resource.getEntry(1)).toBeNull();
         });

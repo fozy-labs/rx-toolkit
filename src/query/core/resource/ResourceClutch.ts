@@ -69,11 +69,10 @@ function isRenderable(state: TResourceClutchState<unknown, unknown, unknown>): b
 }
 
 /**
- * How long {@link ResourceClutch.whenSettled} keeps the entry after a settle on
- * data. React commits the render it wakes within a few hundred ms (its
- * fallback throttle is 300 ms) and gives no sign of a render it discards, so
- * this bounds both: the committed render holds the entry well within it, and a
- * discarded one leaves it to the policy once it runs out.
+ * Eviction grace period after a settle wakes React. Its fallback throttle is
+ * about 300 ms, and concurrent rendering and error recovery can yield. A
+ * successful render holds the entry at commit; a throwing or discarded render
+ * might never hold it, so the grace period is bounded.
  */
 const SETTLED_KEEP_MS = 5_000;
 
@@ -295,24 +294,8 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
     };
 
     /**
-     * @internal `invalidate` of the tracked entry without the row guard of
-     * {@link invalidate} — the guard speaks for a consumer that keeps the
-     * state on screen; this one is for `useSuspenseResource` throwing a
-     * failure with nothing to show to an Error Boundary. The throw consumes
-     * the failure, and the mark is what keeps it consumed: a marked melting
-     * entry re-validates on its next hold, so the remount after the
-     * boundary's reset re-queries instead of replaying a failure that was
-     * already thrown.
-     */
-    _invalidateEntry = (): void => {
-        this._tracking$.peek()?.current$.peek()?.invalidate();
-    };
-
-    /**
-     * @internal Keep the tracked entry for 5 s, as a settle of
-     * {@link whenSettled} on data does — for `useSuspenseResources`, whose
-     * wait settles only once every slot has data: it holds each entry until
-     * then, and the render it wakes holds them only once committed.
+     * @internal Delay eviction of the tracked entry after a settle, without
+     * holding it. Shared by {@link whenSettled} and `useSuspenseResources`.
      */
     _keepSettled = (): void => {
         this._tracking$.peek()?.current$.peek()?._keepFor(SETTLED_KEEP_MS);
@@ -324,20 +307,18 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
      * {@link IResourceClutch.whenSettled}).
      *
      * Consumed by `useSuspenseResource`: a suspended render aborts its effects,
-     * so this promise — created during render — is the only thing that can wake
-     * React once the query settles. It never rejects; the actual error is read
-     * from the derived state on the next render, keeping error handling inside
-     * the React tree (Error Boundary) and avoiding unhandled rejections.
+     * so this wait holds the entry until the query settles. It never rejects;
+     * the actual error is read from the derived state on the next render and
+     * goes to the React Error Boundary.
      *
      * The instance is cached for the duration of one loading phase so repeated
      * renders throw the same promise (a fresh promise every render would loop),
      * and cleared on settle so a later argument change can suspend again. Each
      * mode has its own instance.
      *
-     * The wait holds the entry, and a settle on data keeps it for 5 s more:
-     * the render it wakes holds only once committed, and a short
-     * `retentionTime` would evict the entry in between. A failure with nothing
-     * to show is not kept — the render it wakes throws and never commits.
+     * The wait holds the entry. When it resolves with data or a failure,
+     * eviction is deferred for 5 s so the render it wakes can read the same
+     * entry even with a short `retentionTime`.
      */
     whenSettled(options?: TClutchWhenSettledOptions): Promise<void> {
         const mode = options?.waitForDone ? "done" : "renderable";
@@ -360,7 +341,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
             this._whenSettled[mode] = null;
         };
         const keep = (state: TResourceClutchState<unknown, unknown, unknown>): void => {
-            if (state.hasData) this._keepSettled();
+            if (isRenderable(state)) this._keepSettled();
         };
         const promise = firstValueFrom(this.state$.obs.pipe(first(isReady), tap(keep))).then(settle, settle);
 

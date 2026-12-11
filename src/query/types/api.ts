@@ -15,20 +15,29 @@ import type { TApiSnapshot } from "./snapshot";
 // ==================== Error Mapping Types ====================
 
 /**
- * Provenance passed to {@link TMapError} alongside the raw error. Lets a single
- * api-level mapper branch on where the failure originated without wrapping the
- * error itself.
+ * Context passed to {@link TMapError} alongside the raw error.
  */
-export interface TErrorContext {
-    /** Which operation surfaced the error. */
-    source: "query" | "command";
+export type TErrorContext = {
     /** The arguments the failing operation ran with (typed `unknown` — one api-level mapper serves resources/commands with differing arg types). */
     args: unknown;
     /** Serialized cache-entry key of the failing operation. */
     entryKey: string;
     /** Resource/command key, when one is configured. */
     key?: string;
-}
+} & (
+    | {
+          source: "query";
+          /**
+           * Re-run this failed query, keeping its error visible while the retry is
+           * pending. Call from an event handler, not during mapping or render.
+           * Does nothing once this failure is no longer current, invalidated, or
+           * its cache entry has been removed. For a projection that surfaces an
+           * already-mapped error, this retries the original query.
+           */
+          retry: () => void;
+      }
+    | { source: "command" }
+);
 
 /**
  * Normalizes every raw error surfaced by a query/command into the api's error

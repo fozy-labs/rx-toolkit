@@ -229,8 +229,86 @@ describe("mapError — context", () => {
         expect(mapError).toHaveBeenCalledTimes(1);
         const ctx = mapError.mock.calls[0]![1];
         expect(ctx.source).toBe("command");
+        expect(ctx).not.toHaveProperty("retry");
         expect(ctx.args).toBe("payload");
         expect(ctx.key).toBe("saveUser");
+    });
+});
+
+describe("mapError — query retry", () => {
+    it("only retries the current failure, even if a later failure maps to the same value", async () => {
+        const retries: (() => void)[] = [];
+        const api = createApi({
+            mapError: (_, ctx) => {
+                if (ctx.source === "query") {
+                    // The failure is not stored during mapping.
+                    ctx.retry();
+                    retries.push(ctx.retry);
+                }
+                return "down";
+            },
+        });
+        const queryFn = vi
+            .fn<() => Promise<string>>()
+            .mockRejectedValueOnce(new Error("first"))
+            .mockRejectedValueOnce(new Error("second"))
+            .mockResolvedValueOnce("recovered");
+        const resource = api.createResource<number, string>({ queryFn, retentionTime: false });
+
+        await expect(resource.ensure(1)).rejects.toBe("down");
+        const firstRetry = retries[0];
+        expect(queryFn).toHaveBeenCalledTimes(1);
+
+        firstRetry();
+        firstRetry();
+        expect(queryFn).toHaveBeenCalledTimes(2);
+        await flushMicrotasks();
+        expect(retries).toHaveLength(2);
+        firstRetry();
+        expect(queryFn).toHaveBeenCalledTimes(2);
+
+        retries[1]();
+        await expect(resource.ensure(1)).resolves.toBe("recovered");
+        retries[1]();
+        expect(queryFn).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not retry a melting failure after invalidation", async () => {
+        const api = createApi({
+            mapError: (cause, ctx) => (ctx.source === "query" ? { cause, retry: ctx.retry } : null),
+        });
+        const queryFn = vi.fn(async () => {
+            throw new Error("down");
+        });
+        const resource = api.createResource<number, string>({ queryFn, retentionTime: false });
+
+        await expect(resource.ensure(1)).rejects.toHaveProperty("cause.message", "down");
+        const entry = resource.getEntry(1)!;
+        const error = resource.getState(1).error!;
+        expect(entry.isMelting).toBe(true);
+        resource.invalidate(1);
+        error.retry();
+        expect(queryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not retry after eviction, even if a replacement entry fails", async () => {
+        const retries: (() => void)[] = [];
+        const api = createApi({
+            mapError: (error, ctx) => {
+                if (ctx.source === "query") retries.push(ctx.retry);
+                return error;
+            },
+        });
+        const queryFn = vi.fn(async () => {
+            throw new Error("down");
+        });
+        const resource = api.createResource<number, string>({ queryFn, retentionTime: 0 });
+
+        await expect(resource.ensure(1)).rejects.toThrow("down");
+        await vi.waitFor(() => expect(resource.getEntry(1)).toBeNull());
+        await expect(resource.ensure(1)).rejects.toThrow("down");
+        retries[0]();
+        expect(queryFn).toHaveBeenCalledTimes(2);
     });
 });
 
@@ -481,6 +559,20 @@ describe("mapError — command entry removal", () => {
 // ==================== Type-level ====================
 
 describe("mapError — type-level", () => {
+    it("narrows retry to query contexts", () => {
+        createApi({
+            mapError: (error, ctx) => {
+                if (ctx.source === "query") {
+                    assertType<() => void>(ctx.retry);
+                } else {
+                    // @ts-expect-error Commands must be re-executed.
+                    void ctx.retry;
+                }
+                return error;
+            },
+        });
+    });
+
     it("infers TError from the mapper's return type onto resource state", () => {
         const api = createApi({ mapError: toNetError });
         const resource = api.createResource({

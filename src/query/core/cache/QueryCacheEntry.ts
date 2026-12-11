@@ -5,7 +5,6 @@ import type {
     IPatchHandle,
     IQueryCacheEntry,
     IQueryCacheEntryOptions,
-    TErrorContext,
     TInFlightPolicy,
     TInvalidateOptions,
     TKeyed,
@@ -101,6 +100,8 @@ export class QueryCacheEntry<TArgs, TData>
     }
 
     private readonly _mapError: TMapError;
+    /** The retry callback of the current failure, even if the mapper reuses error values. */
+    private _retryFailure: (() => void) | null = null;
     private readonly _errorSource: "query" | "command";
     private readonly _resourceKey: string | undefined;
     private readonly _onStreamPatch: (() => void) | undefined;
@@ -560,6 +561,7 @@ export class QueryCacheEntry<TArgs, TData>
 
     /** Abort any in-flight request before completing the entry. */
     override complete(): void {
+        this._retryFailure = null;
         this._abortRun();
         // Completing the state stream rejects all pending waiters with CacheEntryRemovedError.
         super.complete();
@@ -593,6 +595,9 @@ export class QueryCacheEntry<TArgs, TData>
      * without a synchronous caller go — `config.onUnhandledError` of RxJS.
      */
     _setMachine(machine: MachineBase<TArgs, TData>, actionName?: string): void {
+        if (machine.state.status !== "error" && machine.state.status !== "invalidate-error") {
+            this._retryFailure = null;
+        }
         try {
             this.set(machine.state, actionName);
         } catch (error) {
@@ -815,7 +820,11 @@ export class QueryCacheEntry<TArgs, TData>
                 complete: () =>
                     finish(() => {
                         const removed = new CacheEntryRemovedError("data loaded");
-                        reject(opts.mapRemoval ? this._mapError(removed, this._errorContext()) : removed);
+                        reject(
+                            opts.mapRemoval
+                                ? this._mapError(removed, { ...this._errorMetadata, source: "command" })
+                                : removed,
+                        );
                     }),
             });
 
@@ -825,10 +834,9 @@ export class QueryCacheEntry<TArgs, TData>
         });
     }
 
-    /** Provenance handed to `mapError` for any failure surfaced by this entry. */
-    private _errorContext(): TErrorContext {
+    /** Metadata shared by the query and command error contexts. */
+    private get _errorMetadata() {
         return {
-            source: this._errorSource,
             args: this.keyedArgs.value,
             entryKey: this.keyedArgs.key,
             key: this._resourceKey,
@@ -845,7 +853,17 @@ export class QueryCacheEntry<TArgs, TData>
      */
     private _normalizeError(error: unknown): unknown {
         if (error instanceof PreMappedError) return error.error;
-        return this._mapError(error, this._errorContext());
+        if (this._errorSource === "command") {
+            return this._mapError(error, { ...this._errorMetadata, source: "command" });
+        }
+
+        const retry = (): void => {
+            if (this._retryFailure === retry && !this._isInvalidated && !this.isCompleted) this.retry();
+        };
+        const mappedError = this._mapError(error, { ...this._errorMetadata, source: "query", retry });
+        // Arm only after mapping, immediately before publishing the failed state.
+        this._retryFailure = retry;
+        return mappedError;
     }
 
     /** Record a run's normalized failure in the entry's state. */

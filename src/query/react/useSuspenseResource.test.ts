@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +11,7 @@ import {
 } from "@/__tests__/helpers/render-stream";
 import { createApi } from "@/query/api/createApi";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
-import type { TSuspenseResourceState } from "@/query/types";
+import type { TResourceOptions, TSuspenseResourceState } from "@/query/types";
 import { useSignal } from "@/react";
 import { Signal } from "@/signals";
 
@@ -44,7 +44,7 @@ type TArgs = { id: number };
  * A resource whose every query hangs until the test settles it: `calls[n]` is
  * the n-th `queryFn` invocation, in call order.
  */
-function createControlled(options?: { placeholderData?: (args: TArgs) => { data: TUser } | null }) {
+function createControlled(options?: Pick<TResourceOptions<TArgs, TUser>, "placeholderData" | "retentionTime">) {
     const calls: Deferred<TUser>[] = [];
     const api = createApi({ plugins: [reactHooksPlugin()] });
     const resource = api.createResource<TArgs, TUser>({
@@ -53,7 +53,7 @@ function createControlled(options?: { placeholderData?: (args: TArgs) => { data:
             calls.push(d);
             return d.promise;
         },
-        placeholderData: options?.placeholderData,
+        ...options,
     });
     return { api, resource, calls };
 }
@@ -75,7 +75,10 @@ async function settleCall(calls: Deferred<TUser>[], index: number, outcome: TUse
 
 /** Minimal Error Boundary that renders a fallback element once it catches. */
 class ErrorBoundary extends React.Component<
-    { fallback: React.ReactNode; children?: React.ReactNode },
+    {
+        fallback: React.ReactNode | ((error: unknown) => React.ReactNode);
+        children?: React.ReactNode;
+    },
     { error: unknown }
 > {
     state: { error: unknown } = { error: null };
@@ -85,7 +88,10 @@ class ErrorBoundary extends React.Component<
     }
 
     render() {
-        return this.state.error != null ? this.props.fallback : this.props.children;
+        const { fallback, children } = this.props;
+        const { error } = this.state;
+        if (error == null) return children;
+        return typeof fallback === "function" ? fallback(error) : fallback;
     }
 }
 
@@ -109,6 +115,7 @@ function expectRendered(): void {
 }
 
 afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
 });
 
@@ -396,309 +403,234 @@ describe("useSuspenseResource — a short retentionTime", () => {
         });
     }
 
-    // Nothing commits a failure with nothing to show: the render it wakes
-    // throws to the Error Boundary. The entry follows the policy from the settle.
-    it("a failure evicted at once by the policy is queried again when the boundary remounts", async () => {
-        const api = createApi({ plugins: [reactHooksPlugin()] });
-        let fail = true;
-        const queryFn = vi.fn(async ({ id }: TArgs) => {
-            await sleep(5);
-            if (fail) throw new Error("boom");
-            return { id, name: `user-${id}` };
-        });
-        const resource = api.createResource<TArgs, TUser>({
-            queryFn,
+    it("rethrows on a key-only reset, then re-queries after the failure's keep window", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const { resource, calls } = createControlled({
             retentionTime: (_args, state) => (state.hasError ? 0 : 60_000),
         });
+        const failure = new Error("boom");
         function View() {
             const { data } = resource.useSuspenseResource({ id: 1 });
             return h("span", { "data-testid": "name" }, data.name);
         }
-        const tree = (attempt: number) =>
-            h(
-                ErrorBoundary,
-                { key: attempt, fallback: h("span", { "data-testid": "boundary" }, "boom") },
-                h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)),
-            );
+        const fallback = vi.fn((_error: unknown) => h("span", { "data-testid": "boundary" }, "boom"));
+        const tree = (key: number) =>
+            h(ErrorBoundary, { key, fallback }, h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+        const { rerender } = render(tree(0));
+        await settleCall(calls, 0, failure);
+        expect(fallback.mock.lastCall?.[0]).toBe(failure);
 
-        vi.spyOn(console, "error").mockImplementation(() => {});
-        await outsideAct(async () => {
-            const { rerender } = render(tree(0));
-            await sleep(800);
-            expect(screen.getByTestId("boundary")).toBeTruthy();
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(resource.getEntry({ id: 1 })?.isMelting).toBe(true);
+        fallback.mockClear();
+        await act(async () => rerender(tree(1)));
+        expect(fallback.mock.lastCall?.[0]).toBe(failure);
+        expect(calls).toHaveLength(1);
 
-            fail = false;
-            rerender(tree(1));
-            await sleep(800);
-        });
-
-        expect(screen.getByTestId("name").textContent).toBe("user-1");
-        expect(queryFn).toHaveBeenCalledTimes(2);
+        // Reading the failure on reset does not renew the keep.
+        await vi.advanceTimersByTimeAsync(1);
+        expect(resource.getEntry({ id: 1 })).toBeNull();
+        await act(async () => rerender(tree(2)));
+        expect(screen.getByTestId("fallback")).toBeTruthy();
+        await settleCall(calls, 1, { id: 1, name: "Ada" });
+        expect(screen.getByTestId("name").textContent).toBe("Ada");
+        expect(calls).toHaveLength(2);
     });
 });
 
 // ==================== A retained failure across an Error Boundary reset ====================
 
-// These tests synchronize on React's commits, not the clock: React 19 throttles
-// a commit replacing a freshly shown Suspense fallback to ~300 ms after it, so
-// a fixed `sleep(300)` raced it. `takeRender()` waits for the commit itself and
-// each assertion runs against that commit's frozen DOM snapshot.
 describe("useSuspenseResource — a retained failure across an Error Boundary reset", () => {
-    // The default retention keeps a failure: once the boundary shows, nobody
-    // holds the entry, but its 60 s are far from over at the reset.
-    function setupDefaultRetention(queryFn: (args: TArgs) => Promise<TUser>) {
-        const api = createApi({ plugins: [reactHooksPlugin()] });
-        const resource = api.createResource<TArgs, TUser>({ queryFn });
+    it("does not re-query at zero retention during error recovery with a yielding fallback", async () => {
+        const { resource, calls } = createControlled({ retentionTime: 0 });
+        const failure = new Error("boom");
         function View() {
             const { data } = resource.useSuspenseResource({ id: 1 });
             return h("span", { "data-testid": "name" }, data.name);
         }
-        const tree = (attempt: number) =>
-            h(
-                ErrorBoundary,
-                { key: attempt, fallback: h("span", { "data-testid": "boundary" }, "boom") },
-                h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)),
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const actEnv = disableActEnvironment();
+        try {
+            const stream = createRenderStream({ snapshotDOM: true });
+            const fallback = vi.fn((_error: unknown) =>
+                withSlowSiblings(h("span", { "data-testid": "boundary" }, "boom"), 0),
             );
-        return { resource, tree };
+            await stream.render(
+                h(ErrorBoundary, { fallback }, h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View))),
+            );
+            const initial = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
+            expect(initial.withinDOM().queryByTestId("fallback")).not.toBeNull();
+            await sleep(0);
+            expect(calls).toHaveLength(1);
+            calls[0].reject(failure);
+
+            const caught = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
+            expect(calls).toHaveLength(1);
+            expect(caught.withinDOM().queryByTestId("boundary")).not.toBeNull();
+            expect(fallback.mock.calls.length).toBeGreaterThanOrEqual(2);
+            for (const [error] of fallback.mock.calls) expect(error).toBe(failure);
+            await expectNoMoreRenders(stream);
+            expect(calls).toHaveLength(1);
+            const entry = resource.getEntry({ id: 1 })!;
+            expect(entry.peek().error).toBe(failure);
+            expect(entry.isInvalidated).toBe(false);
+        } finally {
+            actEnv.cleanup();
+        }
+    });
+
+    it("re-throws the same cached error on a key-only reset", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const { resource, calls } = createControlled();
+        const failure = new Error("boom");
+        function View() {
+            resource.useSuspenseResource({ id: 1 });
+            return null;
+        }
+        const fallback = vi.fn(() => h("span", { "data-testid": "boundary" }, "boom"));
+        const tree = (key: number) =>
+            h(ErrorBoundary, { key, fallback }, h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+        const view = render(tree(0));
+        await settleCall(calls, 0, failure);
+        expect(fallback).toHaveBeenLastCalledWith(failure);
+        fallback.mockClear();
+
+        await act(async () => view.rerender(tree(1)));
+        expect(fallback).toHaveBeenLastCalledWith(failure);
+        expect(screen.getByTestId("boundary")).toBeTruthy();
+        expect(calls).toHaveLength(1);
+    });
+
+    class RetryableError extends Error {
+        constructor(
+            cause: unknown,
+            readonly retry: () => void,
+        ) {
+            super((cause as Error).message, { cause });
+        }
     }
 
-    it("re-queries the retained failure when the boundary remounts, instead of re-throwing it", async () => {
-        let fail = true;
-        const queryFn = vi.fn(async ({ id }: TArgs) => {
-            await sleep(5);
-            if (fail) throw new Error("boom");
-            return { id, name: `user-${id}` };
-        });
-        const { resource, tree } = setupDefaultRetention(queryFn);
-
+    it.each(["success", "failure"] as const)("retries from the fallback before reset: %s", async (outcome) => {
+        vi.useFakeTimers();
         vi.spyOn(console, "error").mockImplementation(() => {});
-        const actEnv = disableActEnvironment();
-        try {
-            const stream = createRenderStream({ snapshotDOM: true });
-            const utils = await stream.render(tree(0));
-
-            // The initial load suspends; its query starts in the microtask
-            // right after the suspending render.
-            const initial = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(initial.withinDOM().queryByTestId("fallback")).not.toBeNull();
-            expect(initial.withinDOM().queryByTestId("boundary")).toBeNull();
-            expect(initial.withinDOM().queryByTestId("name")).toBeNull();
-            expect(queryFn).toHaveBeenCalledTimes(1);
-
-            // The retry render throws the failure: the boundary fallback
-            // commits (this is the ~300 ms-throttled commit — takeRender
-            // simply waits it out).
-            const caught = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(caught.withinDOM().queryByTestId("boundary")).not.toBeNull();
-            expect(caught.withinDOM().queryByTestId("fallback")).toBeNull();
-
-            // The thrown failure is consumed: the entry is marked for the
-            // re-query the remount will owe.
-            const entry = resource.getEntry({ id: 1 })!;
-            expect(entry.peek().status).toBe("error");
-            expect(entry.isInvalidated).toBe(true);
-
-            fail = false;
-            await utils.rerender(tree(1));
-
-            // The remount suspends on the owed re-query instead of re-throwing
-            // the retained failure: exactly one re-query, started by the
-            // remount's hold.
-            const requerying = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(requerying.withinDOM().queryByTestId("fallback")).not.toBeNull();
-            expect(requerying.withinDOM().queryByTestId("boundary")).toBeNull();
-            expect(queryFn).toHaveBeenCalledTimes(2);
-
-            const loaded = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(loaded.withinDOM().queryByTestId("name")?.textContent).toBe("user-1");
-            expect(loaded.withinDOM().queryByTestId("fallback")).toBeNull();
-
-            // A mount that shows data commits twice: the first subscription
-            // re-derives the clutch state once (the derivation tracks its
-            // subscribers), so one same-DOM update follows. Pinned, not
-            // load-bearing.
-            const echo = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(echo.withinDOM().queryByTestId("name")?.textContent).toBe("user-1");
-
-            expect(stream.totalRenderCount()).toBe(5);
-            await expectNoMoreRenders(stream);
-            // Re-checked after the quiet window: no late-starting re-query.
-            expect(queryFn).toHaveBeenCalledTimes(2);
-        } finally {
-            actEnv.cleanup();
+        const args = { id: 1 };
+        const calls: Deferred<TUser>[] = [];
+        const api = createApi({
+            plugins: [reactHooksPlugin()],
+            mapError: (error, ctx) => (ctx.source === "query" ? new RetryableError(error, ctx.retry) : error),
+        });
+        const resource = api.createResource<TArgs, TUser>({
+            retentionTime: 0,
+            queryFn: () => {
+                const call = defer<TUser>();
+                calls.push(call);
+                return call.promise;
+            },
+        });
+        function View() {
+            const { data } = resource.useSuspenseResource(args);
+            return h("span", { "data-testid": "name" }, data.name);
         }
+        function App() {
+            const [key, setKey] = React.useState(0);
+            return h(
+                ErrorBoundary,
+                {
+                    key,
+                    fallback: (error) =>
+                        error instanceof RetryableError
+                            ? h(
+                                  "button",
+                                  {
+                                      onClick: () => {
+                                          error.retry();
+                                          setKey(key + 1);
+                                      },
+                                  },
+                                  error.message,
+                              )
+                            : null,
+                },
+                h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)),
+            );
+        }
+        render(h(App));
+        await settleCall(calls, 0, new Error("first failure"));
+        const firstError = resource.getState(args).error;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(resource.getEntry(args)?.isMelting).toBe(true);
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "first failure" }));
+        });
+        expect(screen.getByTestId("fallback")).toBeTruthy();
+        expect(resource.getEntry(args)!.peek()).toMatchObject({ status: "pending", error: firstError });
+        expect(calls).toHaveLength(2);
+
+        if (outcome === "success") {
+            await settleCall(calls, 1, { id: 1, name: "Ada" });
+            expect(screen.getByTestId("name").textContent).toBe("Ada");
+        } else {
+            await settleCall(calls, 1, new Error("fresh failure"));
+            expect(screen.getByRole("button", { name: "fresh failure" })).toBeTruthy();
+            expect(resource.getState(args).error).not.toBe(firstError);
+        }
+        expect(calls).toHaveLength(2);
     });
 
-    it("throws the fresh failure when the re-query after the reset fails again, without looping", async () => {
-        let call = 0;
-        const queryFn = vi.fn(async ({ id }: TArgs) => {
-            await sleep(5);
-            throw new Error(`boom-${++call}`);
-        });
-        const { resource, tree } = setupDefaultRetention(queryFn);
-
+    it("re-queries after onReset invalidates without running queryFn or transitioning the entry in render", async () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
-        const actEnv = disableActEnvironment();
-        try {
-            const stream = createRenderStream({ snapshotDOM: true });
-            const utils = await stream.render(tree(0));
-
-            const initial = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(initial.withinDOM().queryByTestId("fallback")).not.toBeNull();
-            expect(initial.withinDOM().queryByTestId("boundary")).toBeNull();
-            expect(queryFn).toHaveBeenCalledTimes(1);
-
-            // The first failure reaches the boundary and is consumed.
-            const caught = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(caught.withinDOM().queryByTestId("boundary")).not.toBeNull();
-            expect(caught.withinDOM().queryByTestId("fallback")).toBeNull();
-            const entry = resource.getEntry({ id: 1 })!;
-            expect(entry.peek().status).toBe("error");
-            expect((entry.peek().error as Error).message).toBe("boom-1");
-            expect(entry.isInvalidated).toBe(true);
-
-            await utils.rerender(tree(1));
-
-            // The remount suspends on the re-query the consumed failure owes —
-            // it does not re-throw the retained one.
-            const requerying = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(requerying.withinDOM().queryByTestId("fallback")).not.toBeNull();
-            expect(requerying.withinDOM().queryByTestId("boundary")).toBeNull();
-            expect(queryFn).toHaveBeenCalledTimes(2);
-
-            // The fresh failure reaches the boundary and is consumed too,
-            // which is what stops the cycle.
-            const caughtAgain = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(caughtAgain.withinDOM().queryByTestId("boundary")).not.toBeNull();
-            expect(caughtAgain.withinDOM().queryByTestId("fallback")).toBeNull();
-            expect(entry.peek().status).toBe("error");
-            expect((entry.peek().error as Error).message).toBe("boom-2");
-            expect(entry.isInvalidated).toBe(true);
-
-            // One re-query per reset: no fifth commit within a full throttle
-            // window after the last expected commit, and no third query even
-            // after it.
-            expect(stream.totalRenderCount()).toBe(4);
-            await expectNoMoreRenders(stream);
-            expect(queryFn).toHaveBeenCalledTimes(2);
-        } finally {
-            actEnv.cleanup();
-        }
-    });
-
-    it("a reset that lands while the re-query is already in flight joins it instead of starting a second one", async () => {
-        const requery = defer<TUser>();
-        let call = 0;
-        const queryFn = vi.fn(async ({ id }: TArgs) => {
-            call++;
-            if (call === 1) {
-                await sleep(5);
-                throw new Error("boom-1");
+        const args = { id: 1 };
+        const calls: Deferred<TUser>[] = [];
+        const ranInRender: boolean[] = [];
+        const statusAfterRender: string[] = [];
+        let rendering = false;
+        const api = createApi({ plugins: [reactHooksPlugin()] });
+        const resource = api.createResource<TArgs, TUser>({
+            queryFn: () => {
+                ranInRender.push(rendering);
+                const call = defer<TUser>();
+                calls.push(call);
+                return call.promise;
+            },
+        });
+        function View() {
+            rendering = true;
+            try {
+                const { data } = resource.useSuspenseResource(args);
+                return h("span", { "data-testid": "name" }, data.name);
+            } finally {
+                rendering = false;
+                const entry = resource.getEntry(args);
+                if (entry) statusAfterRender.push(entry.peek().status);
             }
-            // The re-query settles when the test says so.
-            return requery.promise;
-        });
-        const { resource, tree } = setupDefaultRetention(queryFn);
-
-        vi.spyOn(console, "error").mockImplementation(() => {});
-        const actEnv = disableActEnvironment();
-        try {
-            const stream = createRenderStream({ snapshotDOM: true });
-            const utils = await stream.render(tree(0));
-
-            const initial = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(initial.withinDOM().queryByTestId("fallback")).not.toBeNull();
-            expect(queryFn).toHaveBeenCalledTimes(1);
-
-            const caught = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(caught.withinDOM().queryByTestId("boundary")).not.toBeNull();
-
-            // The consumed failure owes exactly one re-query; an outside hold
-            // starts it while the boundary is still showing.
-            const entry = resource.getEntry({ id: 1 })!;
-            expect(entry.isInvalidated).toBe(true);
-            const release = entry.hold();
-            expect(queryFn).toHaveBeenCalledTimes(2);
-
-            // The reset lands with that re-query already in flight: the
-            // remount suspends on the same run instead of starting another.
-            await utils.rerender(tree(1));
-            const requerying = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(requerying.withinDOM().queryByTestId("fallback")).not.toBeNull();
-            expect(requerying.withinDOM().queryByTestId("boundary")).toBeNull();
-            expect(queryFn).toHaveBeenCalledTimes(2);
-
-            requery.resolve({ id: 1, name: "user-1" });
-            const loaded = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(loaded.withinDOM().queryByTestId("name")?.textContent).toBe("user-1");
-
-            // Same-DOM echo of the data mount (the first subscription
-            // re-derives the clutch state once) — not a second run.
-            const echo = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(echo.withinDOM().queryByTestId("name")?.textContent).toBe("user-1");
-
-            expect(stream.totalRenderCount()).toBe(5);
-            await expectNoMoreRenders(stream);
-            // Re-checked after the quiet window: the joined run stayed the only one.
-            expect(queryFn).toHaveBeenCalledTimes(2);
-            release();
-        } finally {
-            actEnv.cleanup();
         }
-    });
-
-    it("the consumed failure leaves no residue: a remount after a successful re-query shows its data without a fallback commit or a new query", async () => {
-        let fail = true;
-        const queryFn = vi.fn(async ({ id }: TArgs) => {
-            await sleep(5);
-            if (fail) throw new Error("boom");
-            return { id, name: `user-${id}` };
-        });
-        const { resource, tree } = setupDefaultRetention(queryFn);
-
-        vi.spyOn(console, "error").mockImplementation(() => {});
-        const actEnv = disableActEnvironment();
-        try {
-            const stream = createRenderStream({ snapshotDOM: true });
-            const utils = await stream.render(tree(0));
-
-            const initial = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(initial.withinDOM().queryByTestId("fallback")).not.toBeNull();
-            expect(queryFn).toHaveBeenCalledTimes(1);
-
-            const caught = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(caught.withinDOM().queryByTestId("boundary")).not.toBeNull();
-            expect(resource.getEntry({ id: 1 })!.isInvalidated).toBe(true);
-
-            // The re-query runs and succeeds before the reset: nothing is
-            // mounted, so it commits nothing.
-            fail = false;
-            await resource.ensure({ id: 1 });
-            const entry = resource.getEntry({ id: 1 })!;
-            expect(entry.peek().status).toBe("success");
-            expect(entry.isInvalidated).toBe(false);
-            expect(stream.totalRenderCount()).toBe(2);
-
-            // The remount shows the data in its first commit: no fallback
-            // commit in between, no re-throw, no new query — the success
-            // cleared the mark the boundary throw had left.
-            await utils.rerender(tree(1));
-            const loaded = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(loaded.withinDOM().queryByTestId("name")?.textContent).toBe("user-1");
-            expect(loaded.withinDOM().queryByTestId("fallback")).toBeNull();
-            expect(loaded.withinDOM().queryByTestId("boundary")).toBeNull();
-
-            // Same-DOM echo of the data mount (the first subscription
-            // re-derives the clutch state once).
-            const echo = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
-            expect(echo.withinDOM().queryByTestId("name")?.textContent).toBe("user-1");
-
-            expect(queryFn).toHaveBeenCalledTimes(2);
-            expect(stream.totalRenderCount()).toBe(4);
-            await expectNoMoreRenders(stream);
-        } finally {
-            actEnv.cleanup();
+        function App({ onReset }: { onReset: () => void }) {
+            const [key, setKey] = React.useState(0);
+            const reset = () => {
+                onReset();
+                setKey(key + 1);
+            };
+            const fallback = h("button", { onClick: reset }, "Reset");
+            return h(
+                ErrorBoundary,
+                { key, fallback },
+                h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)),
+            );
         }
+        render(h(App, { onReset: () => resource.invalidate(args) }));
+        await settleCall(calls, 0, new Error("boom"));
+        await vi.waitFor(() => expect(resource.getEntry(args)!.isMelting).toBe(true));
+        statusAfterRender.length = 0;
+
+        await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reset" })));
+        expect(screen.getByTestId("fallback")).toBeTruthy();
+        expect(statusAfterRender[0]).toBe("error");
+        expect(ranInRender).toEqual([false, false]);
+
+        await settleCall(calls, 1, { id: 1, name: "Ada" });
+        expect(screen.getByTestId("name").textContent).toBe("Ada");
+        expect(calls).toHaveLength(2);
     });
 });
 
