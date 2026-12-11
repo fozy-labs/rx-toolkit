@@ -23,9 +23,35 @@ pnpm run demos                   # demos vite server
 ## Map
 
 - `src/index.ts`, `src/react.ts` — public entries: framework-agnostic root and `./react`.
-- `src/signals/` — reactive primitives.
-- `src/query/` — cache manager.
-- `src/form/` — forms on signals and query.
+- `src/signals/` — reactive primitives. [Docs](docs/signals/README.md).
+  - `base/core.ts` — the push-pull engine: a write marks dependents, a read brings a node up to date. Internal, not exported.
+  - `base/` — the rest of the engine: `ReceiverNode` — a node fed by an RxJS upstream; `LiveSourceNode` — a per-part source for keyed and proxy signals; `Batcher`, `SourceSignal`, `Devtools`, `SignalCycleError` — public.
+  - `signals/` — public primitives: `Signal` facade, `State`, `Computed`, `Effect`, `FromSignal`, `LocalState`, `LocalSignal`.
+  - `keyed/` — `unstable_KeyedSignal`.
+  - `proxy/` — `unstable_ProxySignal`.
+  - `react/` — `useSignal`.
+  - `__tests__/differential/` — differential tests against `@preact/signals-core`.
+- `src/query/` — cache manager: Resource — cached reads keyed by args, Command — mutations. Entry point — `api/createApi.ts`. [Docs](docs/query/concepts/architecture.md).
+  - `core/` — internals, not exported.
+    - `resource/`, `command/` — Resource and Command with their Clutches — per-args instances.
+    - `cache/` — `QueryCacheEntry`, `Retainer`.
+    - `machine/` — state transitions behind the entry state.
+    - `revalidator/` — focus / reconnect / interval revalidation.
+    - `projection-resource/` — per-item projections over a batched request.
+    - `patcher/` — optimistic updates via Immer patches, rebased on the server response.
+    - `snapshotter/` — SSR snapshots and hydration.
+    - `syncer/` — cross-tab sync.
+    - `api/` — Api container, hook composition.
+    - `errors/` — typed error classes.
+  - `react/` — `ReactHooksPlugin`.
+  - `types/` — public types; api plugins.
+  - `lib/` — public helpers.
+- `src/form/` — forms on signals and query; a field schema is any sync Standard Schema. [Docs](docs/form/README.md).
+  - `FormSignal.ts` — `unstable_FormSignal`: definitions, `state()` creates an instance.
+  - `formsPlugin.ts`, `react/` — `unstable_formsPlugin`, `unstable_formsReactPlugin`.
+  - `core/definition/` — builders.
+  - `core/nodes/` — field / group / list runtime, query nodes.
+  - `core/runtime/`, `core/validation/`, `core/submit/` — actions and values, validation, submit.
 - `src/common/` — shared utils, devtools, global default options, common helpers.
 - `src/__tests__/` — integrations tests and shared tests utils.
 - `apps/demos/` — demos app package.
