@@ -6,8 +6,7 @@
 ### Removed
 - **Breaking:** удалён модуль statechart (`unstable_MachineSignal`, `unstable_createMachine` и др).
 - **Breaking:** удалён глобальный обработчик `DefaultOptions.onQueryError`.
-- **Breaking:** удалена кросс-табовая синхронизация Query: опции `createApi` `syncDriver` и `defaultSync`, опция ресурса `sync`, функция `broadcastSyncDriver` и типы `ISyncDriver`, `ISyncMessage`, `TSyncDriverContext`, `BroadcastSyncDriverOptions`. В новой вкладке при отсутствии данных в кэше ресурс загружает их из сети.
-- Действие `sync` в Redux DevTools: данные из другой вкладки больше не приходят.
+- **Breaking:** удалена кросс-табовая синхронизация Query (`syncDriver`): новая вкладка загружает данные из сети.
 
 ### Added
 - Поддержка `Map` и `Set` в оптимистичных обновлениях Query. См. [docs/query/concepts/patching](./query/concepts/patching.md).
@@ -60,7 +59,7 @@ Breaking-релиз: новый словарь и форма состояния 
 - **Breaking:** ядро сигналов переписано — `.obs` у `Signal.from` отдаёт одно значение за батч, эффекты идут в порядке постановки в очередь, запись изнутри подписчика `State.obs` доходит до подписчиков после его возврата. См. [гайд](./migrations/0.13.0.md#ядро-сигналов).
 - **Сигналы быстрее**: на сценариях kairo из js-reactivity-benchmark — 0,8–1,3 времени `@preact/signals-core` вместо 3,4–24 (Node 24).
 - **Breaking:** весь React-API переехал на подпуть `@fozy-labs/rx-toolkit/react` (`useSignal`, `useResource`, `useSuspenseResource`, `useInfiniteResource`, `useCommand`, `reactHooksPlugin`, `unstable_formsReactPlugin`, `useConstant` и др.). Корневой импорт больше не тянет `react` — он стал опциональной peer-зависимостью, и не-React потребители ставят только `rxjs`. См. [гайд](./migrations/0.13.0.md#react-api-переехал-на-подпуть-react).
-- Кросс-табовая синхронизация не отдаёт другой вкладке помеченные для перезапроса данные как свежие.
+- Кросс-табовая синхронизация не отдаёт другой вкладке помеченные для перезапроса данные как свежие. См. [docs/query/usage/broadcast (v0.13.1, удалено)](https://github.com/fozy-labs/rx-toolkit/blob/v0.13.1/docs/query/usage/broadcast.md#что-синхронизируется).
 - Statechart без `key` пишет в Redux DevTools под `Statechart/<id машины>` без суффиксов `#2`, `#3`; чтобы различать инстансы, передавайте `key`. См. [docs/devtools](./devtools/README.md#именование-для-devtools).
 
 ### Deprecated
