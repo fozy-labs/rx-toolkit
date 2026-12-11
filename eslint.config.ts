@@ -15,8 +15,8 @@ export default defineConfig(
         },
     },
     {
-        // Devtime-only packages: `xstate` and `@preact/signals-core` back the
-        // differential tests, `zod` the schema tests (shipped code speaks
+        // Devtime-only packages: `@preact/signals-core` backs the differential
+        // tests, `zod` the schema tests (shipped code speaks
         // Standard Schema instead). Test files (`*.test.ts`, `__tests__/`)
         // are outside ESLint's scope, so this guards exactly the shipped code.
         files: ["src/**/*.ts", "src/**/*.tsx"],
@@ -25,10 +25,6 @@ export default defineConfig(
                 "error",
                 {
                     patterns: [
-                        {
-                            group: ["xstate", "xstate/*"],
-                            message: "xstate is a devDependency: import it from test files only.",
-                        },
                         {
                             group: ["@preact/signals-core"],
                             message: "@preact/signals-core is a devDependency: import it from test files only.",

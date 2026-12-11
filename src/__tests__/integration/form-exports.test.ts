@@ -3,8 +3,7 @@
 /**
  * The type surface the forms module adds to the package root: the vocabulary a user writes and
  * every type a consumer's declaration may have to name (`declarations/`). Type-level machinery —
- * helpers, checks and the error strings they show — stays module-internal, as in the statechart
- * module.
+ * helpers, checks and the error strings they show — stays module-internal.
  */
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";

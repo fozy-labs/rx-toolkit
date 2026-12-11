@@ -109,56 +109,6 @@ describe("Root module exports (@/index)", () => {
         });
     });
 
-    describe("statechart re-exports", () => {
-        it("exports unstable_createMachine", async () => {
-            const mod = await import("@/index");
-            expect(mod.unstable_createMachine).toBeDefined();
-        });
-
-        it("exports MachineDefinition", async () => {
-            const mod = await import("@/index");
-            expect(mod.MachineDefinition).toBeDefined();
-        });
-
-        it("exports unstable_MachineSignal", async () => {
-            const mod = await import("@/index");
-            expect(mod.unstable_MachineSignal).toBeDefined();
-            expect(typeof mod.unstable_MachineSignal.state).toBe("function");
-        });
-
-        it("exports unstable_Statechart", async () => {
-            const mod = await import("@/index");
-            expect(mod.unstable_Statechart).toBeDefined();
-        });
-
-        it("exports the builtin action creators", async () => {
-            const mod = await import("@/index");
-            expect(mod.assign).toBeDefined();
-            expect(mod.mutate).toBeDefined();
-            expect(mod.raise).toBeDefined();
-            expect(mod.cancel).toBeDefined();
-            expect(mod.log).toBeDefined();
-        });
-
-        it("exports the builtin guard creators", async () => {
-            const mod = await import("@/index");
-            expect(mod.and).toBeDefined();
-            expect(mod.or).toBeDefined();
-            expect(mod.not).toBeDefined();
-            expect(mod.stateIn).toBeDefined();
-        });
-
-        it("exports MachineConfigError", async () => {
-            const mod = await import("@/index");
-            expect(mod.MachineConfigError).toBeDefined();
-        });
-
-        it("exports statelyInspector (from common/devtools)", async () => {
-            const mod = await import("@/index");
-            expect(mod.statelyInspector).toBeDefined();
-        });
-    });
-
     describe("form re-exports", () => {
         it("exports unstable_FormSignal with its builders", async () => {
             const mod = await import("@/index");

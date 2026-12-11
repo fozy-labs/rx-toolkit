@@ -5,7 +5,6 @@ RxToolkit предоставляет интеграцию с популярны�
 **Отслеживает изменения:**
 - Сигналов (Signal / Computed)
 - Ресурсов и команд (Resource / Command)
-- Стейт-машин (Statechart) — в Redux DevTools и во внешнем [инспекторе](#инспектор-стейт-машин)
 - Форм (Form) — ключи записей описаны в [Devtools формы](../form/instance.md#devtools)
 
 ---
@@ -115,37 +114,6 @@ UPDATE+CLEAR: success           одна запись обновилась, др
 ключ его прислал. Какие ключи изменились в отправке, видно во вкладке **Diff**
 расширения.
 
-### Statechart в Redux DevTools
-
-Снапшот стейт-машины (`MachineSignal.state(...)`) — это обычный сигнал, поэтому он попадает
-в дерево Redux DevTools наравне с остальными. Базовый ключ — `Statechart`:
-
-- без опции `key` запись называется `Statechart/<id машины>`;
-- с `key` — ключ используется как есть (плейсхолдер `{base}` заменяется на `Statechart`,
-  `{scope}` — на имя текущего scope, см. [Именование для devtools](#именование-для-devtools)).
-
-Каждый макрошаг даёт ровно одно обновление, имя действия — тип события:
-`UPDATE: TIMER`, `UPDATE: xstate.after.3000.trafficLight.green`, `UPDATE: xstate.stop`.
-Несколько инстансов одной машины без `key` делят одну запись — передавайте ключ, чтобы
-их различать. Опция `isDisabled: true` отключает Redux DevTools для конкретного инстанса.
-
-```typescript
-const light$ = MachineSignal.state(trafficLight, { key: 'trafficLight' });
-const hidden$ = MachineSignal.state(trafficLight, { isDisabled: true });
-```
-
----
-
-## Инспектор стейт-машин
-
-Опция `inspector` у `MachineSignal.state()` / `new Statechart()` и глобальный `MACHINE_DEVTOOLS`
-подключают внешний визуализатор машины. Встроенный адаптер `statelyInspector()` — без зависимостей;
-его установка, опции, протокол и ограничение односторонности описаны в
-[Совместимости с XState и Stately](../statechart/xstate.md#stately-inspector).
-
-Живая диаграмма без сторонних сервисов — компонент `StatechartViz`, см.
-[Viz](../statechart/README.md#viz).
-
 ---
 
 ## @reatom/devtools
@@ -182,16 +150,12 @@ DefaultOptions.update({
 `DefaultOptions.update()` позволяет настроить глобальные опции RxToolkit:
 
 ```typescript
-import { DefaultOptions, reduxDevtools, statelyInspector } from '@fozy-labs/rx-toolkit';
-import { Observable } from 'rxjs';
+import { DefaultOptions, reduxDevtools } from '@fozy-labs/rx-toolkit';
 
 DefaultOptions.update({
     // Devtools интеграция
     DEVTOOLS: reduxDevtools(),
 
-    // Внешний инспектор стейт-машин
-    MACHINE_DEVTOOLS: statelyInspector(),
-    
     // Функция для получения имени текущего scope (полезно для SSR)
     getScopeName: () => {
         return currentRequestId ?? null;
@@ -204,7 +168,6 @@ DefaultOptions.update({
 | Параметр | Тип | Описание |
 |----------|-----|----------|
 | `DEVTOOLS` | `DevtoolsLike \| null` | Интеграция с devtools |
-| `MACHINE_DEVTOOLS` | `MachineDevtoolsLike \| null` | [Инспектор стейт-машин](#инспектор-стейт-машин) |
 | `getScopeName` | `() => string \| null` | Получение имени текущего scope |
 
 ---
@@ -261,7 +224,7 @@ DefaultOptions.update({
 ### Именование для devtools
 
 При создании сигналов и запросов можно указывать имена для удобной отладки. Без `key` инстансы
-одного вида делят общий ключ: `State/`, `Computed/`, `Statechart/<id машины>`. Запись показывает
+одного вида делят общий ключ: `State/`, `Computed/`. Запись показывает
 последний созданный инстанс, записи остальных живых отбрасываются с предупреждением о коллизии
 (см. [Типы действий и владение ключом](#типы-действий-и-владение-ключом)). Всё, что нужно видеть
 в дереве, называйте через `key`.

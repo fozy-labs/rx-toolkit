@@ -15,8 +15,3 @@ overrides:
   # framer-motion 12.23.x.
   motion-dom: 12.23.23
   motion-utils: 12.23.6
-  # `@fozy-labs/statechart-converter` (under statechart-viz) depends on the
-  # published `@fozy-labs/rx-toolkit`, and pnpm resolved this project's own
-  # `link:../..` to that registry copy as well. Every consumer gets the
-  # repository package instead.
-  '@fozy-labs/rx-toolkit': link:../..

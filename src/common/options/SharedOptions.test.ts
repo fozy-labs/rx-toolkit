@@ -6,10 +6,6 @@ describe("SharedOptions", () => {
             expect(SharedOptions.DEVTOOLS).toBe(null);
         });
 
-        it("MACHINE_DEVTOOLS defaults to null", () => {
-            expect(SharedOptions.MACHINE_DEVTOOLS).toBe(null);
-        });
-
         it("getScopeName defaults to null", () => {
             expect(SharedOptions.getScopeName).toBe(null);
         });
@@ -26,13 +22,11 @@ describe("SharedOptions", () => {
     describe("reset()", () => {
         it("restores all defaults", () => {
             SharedOptions.DEVTOOLS = { state: () => () => {} } as any;
-            SharedOptions.MACHINE_DEVTOOLS = { actor: () => ({ event() {}, snapshot() {}, stop() {} }) };
             SharedOptions.getScopeName = () => "scope";
 
             SharedOptions.reset();
 
             expect(SharedOptions.DEVTOOLS).toBe(null);
-            expect(SharedOptions.MACHINE_DEVTOOLS).toBe(null);
             expect(SharedOptions.getScopeName).toBe(null);
         });
 
