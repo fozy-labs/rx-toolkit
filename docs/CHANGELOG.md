@@ -6,10 +6,8 @@
 ### Removed
 - **Breaking:** удалён модуль statechart (`unstable_MachineSignal`, `unstable_createMachine` и др).
 - **Breaking:** удалён глобальный обработчик `DefaultOptions.onQueryError`.
-- **Breaking:** удалена кросс-табовая синхронизация Query: опции `createApi` `syncDriver` и `defaultSync`, опция ресурса `sync`, функция `broadcastSyncDriver` и типы `ISyncDriver`, `ISyncMessage`, `TSyncDriverContext`. В новой вкладке при отсутствии данных в кэше ресурс загружает их из сети.
-
-### Changed
-- В Redux DevTools действие для данных, полученных при холодной загрузке, теперь называется `cold-load` вместо `sync`. См. [имена действий](./devtools/README.md#имена-действий-у-ресурсов-и-команд).
+- **Breaking:** удалена кросс-табовая синхронизация Query: опции `createApi` `syncDriver` и `defaultSync`, опция ресурса `sync`, функция `broadcastSyncDriver` и типы `ISyncDriver`, `ISyncMessage`, `TSyncDriverContext`, `BroadcastSyncDriverOptions`. В новой вкладке при отсутствии данных в кэше ресурс загружает их из сети.
+- Действие `sync` в Redux DevTools: данные из другой вкладки больше не приходят.
 
 ### Added
 - Поддержка `Map` и `Set` в оптимистичных обновлениях Query. См. [docs/query/concepts/patching](./query/concepts/patching.md).
