@@ -2,5 +2,16 @@ version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
+    # Work branches target develop; main receives only release merges.
+    # Dependabot reads this file from the default branch (main), so the change
+    # takes effect after the next release merge.
+    target-branch: "develop"
     schedule:
       interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
