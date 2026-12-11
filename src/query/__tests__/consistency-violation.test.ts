@@ -19,9 +19,8 @@ import type { IResourceConfig, TQueryEntryState } from "@/query/types";
  *
  * Everything that reads `state$` synchronously depends on this: `fetch()` /
  * `whenFetched()` / a command's result promise settle on `success`, clutches
- * and `useSuspenseResource` render it, `Syncer` answers cross-tab requests from
- * it. A transient `success` carrying the discarded optimistic data would leak
- * into all of them in the same tick.
+ * and `useSuspenseResource` render it. A transient `success` carrying the
+ * discarded optimistic data would leak into all of them in the same tick.
  */
 
 // ==================== Helpers ====================

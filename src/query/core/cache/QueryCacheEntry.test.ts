@@ -2,6 +2,8 @@ import { config, Observable, of, Subject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
+import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/helpers/unhandled-rejections";
+import { CacheEntryRemovedError } from "@/query/core/errors";
 import { toKeyed } from "@/query/lib/toKeyed";
 import type { IQueryCacheEntryOptions, TInFlightPolicy, TKeyed, TQueryEntryState } from "@/query/types";
 import { Signal } from "@/signals";
@@ -17,7 +19,7 @@ function createEntry<TArgs, TData>(
         IQueryCacheEntryOptions<TArgs, TData>,
         "queryFn" | "onStreamPatch" | "errorSource" | "initialState" | "isInvalidated" | "invalidateInFlight"
     > &
-        TQueryCacheEntryInternals & {
+        Pick<TQueryCacheEntryInternals<TData>, "coldLoad" | "revalidateInRun"> & {
             keyedArgs?: TKeyed<TArgs>;
             retentionTime?: IQueryCacheEntryOptions<TArgs, TData>["retentionTime"];
             resourceKey?: string;
@@ -37,7 +39,7 @@ function createEntry<TArgs, TData>(
             isInvalidated: options.isInvalidated,
             invalidateInFlight: options.invalidateInFlight,
         },
-        { revalidateInRun: options.revalidateInRun },
+        { coldLoad: options.coldLoad, revalidateInRun: options.revalidateInRun },
     );
 }
 
@@ -53,7 +55,12 @@ type TRun = { resolve: (data: number) => void; reject: (error: unknown) => void;
  * exercised by the suites that opt out.
  */
 function createControlledEntry(
-    options: { errorSource?: "query" | "command"; isHeld?: boolean; invalidateInFlight?: TInFlightPolicy } = {},
+    options: {
+        coldLoad?: TQueryCacheEntryInternals<number>["coldLoad"];
+        errorSource?: "query" | "command";
+        isHeld?: boolean;
+        invalidateInFlight?: TInFlightPolicy;
+    } = {},
 ): {
     entry: QueryCacheEntry<void, number>;
     runs: TRun[];
@@ -61,6 +68,7 @@ function createControlledEntry(
 } {
     const runs: TRun[] = [];
     const entry = createEntry<void, number>({
+        coldLoad: options.coldLoad,
         errorSource: options.errorSource,
         invalidateInFlight: options.invalidateInFlight,
         queryFn: (_args, signal) =>
@@ -81,11 +89,339 @@ function syncEmit<T>(value: T): Observable<T> {
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>((res) => {
-        resolve = res;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+        resolve = resolvePromise;
+        reject = rejectPromise;
     });
-    return { promise, resolve };
+    return { promise, resolve, reject };
 }
+
+// ==================== Cold load ====================
+
+describe("QueryCacheEntry — cold load", () => {
+    function createPendingColdLoad(isHeld = true) {
+        const answer = deferred<{ data: number } | null>();
+        const coldLoad = vi.fn(() => answer.promise);
+        return { ...createControlledEntry({ coldLoad, isHeld }), answer, coldLoad };
+    }
+
+    it("reports a pending cold load as in flight and uses a hit without querying", async () => {
+        const { entry, runs, answer, coldLoad } = createPendingColdLoad();
+        const loaded = entry.whenLoaded();
+
+        expect(coldLoad).toHaveBeenCalledTimes(1);
+        expect(entry._isInFlight).toBe(true);
+        expect(entry.peek().status).toBe("pending");
+        expect(runs).toHaveLength(0);
+
+        answer.resolve({ data: 1 });
+
+        await expect(loaded).resolves.toBe(1);
+        expect(entry._isInFlight).toBe(false);
+        expect(entry.peek()).toMatchObject({ status: "success", data: 1 });
+        expect(runs).toHaveLength(0);
+    });
+
+    it("treats a hit with undefined data as success", async () => {
+        const queryFn = vi.fn(async () => "from-query");
+        const entry = createEntry<void, string | undefined>({
+            queryFn,
+            coldLoad: async () => ({ data: undefined }),
+        });
+
+        await expect(entry.whenLoaded()).resolves.toBeUndefined();
+        expect(entry.peek()).toMatchObject({ status: "success", data: undefined });
+        expect(queryFn).not.toHaveBeenCalled();
+    });
+
+    const coldLoadError = new Error("cold load failed");
+
+    it.each([
+        ["a miss", () => Promise.resolve(null)],
+        ["a rejection", () => Promise.reject(coldLoadError)],
+        [
+            "a synchronous throw",
+            () => {
+                throw coldLoadError;
+            },
+        ],
+    ] as const)("falls back to queryFn within the same run after %s", async (_case, load) => {
+        const coldLoad = vi.fn(load);
+        const { entry, runs } = createControlledEntry({ coldLoad });
+        const onRunLeftFlight = vi.fn();
+        entry._afterRunInFlight(onRunLeftFlight);
+        const loaded = entry.whenLoaded();
+        const fetched = entry.whenFetched();
+
+        expect(coldLoad).toHaveBeenCalledTimes(1);
+        expect(entry._isInFlight).toBe(true);
+        expect(runs).toHaveLength(0);
+        await flushMicrotasks();
+
+        expect(runs).toHaveLength(1);
+        expect(entry._isInFlight).toBe(true);
+        expect(entry.peek().status).toBe("pending");
+        expect(onRunLeftFlight).not.toHaveBeenCalled();
+
+        runs[0]!.resolve(2);
+        await expect(Promise.all([loaded, fetched])).resolves.toEqual([2, 2]);
+        expect(onRunLeftFlight).toHaveBeenCalledTimes(1);
+        expect(entry.peek()).toMatchObject({ status: "success", data: 2 });
+    });
+
+    it("rejects a whenLoaded waiter with the fallback query error", async () => {
+        const { entry, runs, answer } = createPendingColdLoad();
+        const error = new Error("query failed");
+        const loaded = expect(entry.whenLoaded()).rejects.toBe(error);
+
+        answer.resolve(null);
+        await flushMicrotasks();
+        runs[0]!.reject(error);
+
+        await loaded;
+        expect(entry.peek()).toMatchObject({ status: "error", error });
+    });
+
+    const initialStates: TQueryEntryState<void, number>[] = [
+        { status: "pending", args: undefined, data: null, error: null, updatedAt: null },
+        { status: "success", args: undefined, data: 1, error: null, updatedAt: 1, patchState: null },
+    ];
+
+    it.each(initialStates)("skips the cold load for an explicit $status initial state", async (initialState) => {
+        const queryFn = vi.fn(async () => 2);
+        const coldLoad = vi.fn(async () => ({ data: 3 }));
+        const entry = createEntry<void, number>({ queryFn, coldLoad, initialState });
+
+        expect(entry.peek()).toEqual(initialState);
+        expect(entry._isInFlight).toBe(false);
+        expect(queryFn).not.toHaveBeenCalled();
+
+        await expect(entry._fetch("cancel")).resolves.toBe(2);
+        expect(coldLoad).not.toHaveBeenCalled();
+    });
+
+    it("consumes the cold load once, even after a hit", async () => {
+        const coldLoad = vi.fn<() => Promise<{ data: number } | null>>().mockResolvedValueOnce({ data: 1 });
+        coldLoad.mockResolvedValue(null);
+        const { entry, runs } = createControlledEntry({ coldLoad });
+
+        await expect(entry.whenLoaded()).resolves.toBe(1);
+
+        entry.invalidate();
+        expect(coldLoad).toHaveBeenCalledTimes(1);
+        expect(runs).toHaveLength(1);
+        runs[0]!.resolve(2);
+        await expect(entry.whenFetched()).resolves.toBe(2);
+    });
+
+    it.each([{ data: 1 }, null])(
+        "cancel ignores a late cold-load result (%o) during a replacement run",
+        async (result) => {
+            const { entry, runs, answer } = createPendingColdLoad();
+
+            entry.invalidate({ inFlight: "cancel" });
+            expect(runs).toHaveLength(1);
+            expect(entry.isInvalidated).toBe(false);
+
+            answer.resolve(result);
+            await flushMicrotasks();
+            expect(entry.peek().status).toBe("pending");
+            expect(runs).toHaveLength(1);
+            expect(runs[0]!.signal.aborted).toBe(false);
+
+            runs[0]!.resolve(2);
+            await expect(entry.whenFetched()).resolves.toBe(2);
+        },
+    );
+
+    it.each([{ data: 1 }, null])(
+        "cancel ignores a late cold-load result (%o) after the replacement settles",
+        async (result) => {
+            const { entry, runs, answer } = createPendingColdLoad();
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            entry.invalidate({ inFlight: "cancel" });
+
+            runs[0]!.resolve(2);
+            await expect(entry.whenFetched()).resolves.toBe(2);
+            const state = entry.peek();
+
+            try {
+                answer.resolve(result);
+                await flushMicrotasks();
+                expect(entry.peek()).toBe(state);
+                expect(runs).toHaveLength(1);
+                expect(warn).not.toHaveBeenCalled();
+            } finally {
+                warn.mockRestore();
+            }
+        },
+    );
+
+    it("cancel on an unheld entry drops the cold load and queries only on the first hold", async () => {
+        const { entry, runs, answer } = createPendingColdLoad(false);
+
+        entry.invalidate({ inFlight: "cancel" });
+        expect(entry.isInvalidated).toBe(true);
+        expect(entry._isInFlight).toBe(false);
+
+        answer.resolve({ data: 1 });
+        await flushMicrotasks();
+        expect(entry.peek().status).toBe("pending");
+        expect(runs).toHaveLength(0);
+
+        entry.hold();
+        expect(runs).toHaveLength(1);
+        expect(entry.isInvalidated).toBe(false);
+        runs[0]!.resolve(2);
+        await expect(entry.whenFetched()).resolves.toBe(2);
+    });
+
+    it("join on a held entry keeps the cold load without marking it for revalidation", async () => {
+        const { entry, runs, answer } = createPendingColdLoad();
+        entry.invalidate({ inFlight: "join" });
+        expect(entry.isInvalidated).toBe(false);
+
+        answer.resolve({ data: 1 });
+
+        await expect(entry.whenLoaded()).resolves.toBe(1);
+        expect(runs).toHaveLength(0);
+    });
+
+    it("trail on a held entry starts a query once the cold-load hit lands", async () => {
+        const { entry, runs, answer } = createPendingColdLoad();
+        entry.invalidate({ inFlight: "trail" });
+        expect(entry.isInvalidated).toBe(true);
+        expect(runs).toHaveLength(0);
+
+        answer.resolve({ data: 1 });
+        await flushMicrotasks();
+
+        expect(runs).toHaveLength(1);
+        expect(entry.peek()).toMatchObject({ status: "invalidating", data: 1 });
+        runs[0]!.resolve(2);
+        await expect(entry.whenFetched()).resolves.toBe(2);
+    });
+
+    it("trail on an unheld entry lets the hit land and revalidates on the first hold", async () => {
+        const { entry, runs, answer } = createPendingColdLoad(false);
+        entry.invalidate({ inFlight: "trail" });
+        expect(entry.isInvalidated).toBe(true);
+
+        answer.resolve({ data: 1 });
+        await flushMicrotasks();
+        expect(runs).toHaveLength(0);
+        expect(entry.peek()).toMatchObject({ status: "success", data: 1 });
+        expect(entry.isInvalidated).toBe(true);
+
+        entry.hold();
+        expect(runs).toHaveLength(1);
+        expect(entry.peek()).toMatchObject({ status: "invalidating", data: 1 });
+        runs[0]!.resolve(2);
+        await expect(entry.whenFetched()).resolves.toBe(2);
+    });
+
+    it("whenLoaded holds the entry until a cold-load miss and its fallback query settle", async () => {
+        const { entry, runs, answer } = createPendingColdLoad(false);
+        const onLoaded = vi.fn();
+        const loaded = entry.whenLoaded().then(onLoaded);
+        await flushMicrotasks();
+        expect(entry.isMelting).toBe(false);
+        expect(onLoaded).not.toHaveBeenCalled();
+        expect(runs).toHaveLength(0);
+
+        answer.resolve(null);
+        await flushMicrotasks();
+        expect(runs).toHaveLength(1);
+        expect(onLoaded).not.toHaveBeenCalled();
+
+        runs[0]!.resolve(2);
+        await loaded;
+        expect(onLoaded).toHaveBeenCalledExactlyOnceWith(2);
+        expect(entry.isMelting).toBe(true);
+        expect(entry.peek()).toMatchObject({ status: "success", data: 2 });
+    });
+
+    it.each([{ data: 1 }, null])(
+        "_fetch(join) follows the cold load (%o) through a hit or fallback",
+        async (result) => {
+            const { entry, runs, answer } = createPendingColdLoad(false);
+            const fetched = entry._fetch("join");
+            expect(runs).toHaveLength(0);
+
+            answer.resolve(result);
+            await flushMicrotasks();
+            expect(runs).toHaveLength(result === null ? 1 : 0);
+            if (result === null) runs[0]!.resolve(2);
+
+            await expect(fetched).resolves.toBe(result?.data ?? 2);
+            expect(entry.peek()).toMatchObject({ status: "success", data: result?.data ?? 2 });
+        },
+    );
+
+    it("_fetch(cancel) starts a query immediately and ignores a late hit", async () => {
+        const { entry, runs, answer } = createPendingColdLoad(false);
+        const fetched = entry._fetch("cancel");
+        expect(runs).toHaveLength(1);
+
+        answer.resolve({ data: 1 });
+        await flushMicrotasks();
+        expect(entry.peek().status).toBe("pending");
+
+        runs[0]!.resolve(2);
+        await expect(fetched).resolves.toBe(2);
+        expect(runs).toHaveLength(1);
+    });
+
+    it.each([{ data: 1 }, null])(
+        "_fetch(trail) skips the cold-load run's result (%o) and awaits a fresh query",
+        async (result) => {
+            const { entry, runs, answer } = createPendingColdLoad(false);
+            const onFetched = vi.fn();
+            const fetched = entry._fetch("trail").then(onFetched);
+            expect(runs).toHaveLength(0);
+
+            answer.resolve(result);
+            await flushMicrotasks();
+            expect(runs).toHaveLength(1);
+            expect(onFetched).not.toHaveBeenCalled();
+            if (result === null) {
+                runs[0]!.resolve(2);
+                await flushMicrotasks();
+                expect(runs).toHaveLength(2);
+                expect(onFetched).not.toHaveBeenCalled();
+            }
+
+            runs.at(-1)!.resolve(3);
+            await fetched;
+            expect(onFetched).toHaveBeenCalledExactlyOnceWith(3);
+        },
+    );
+
+    it.each(["miss", "hit", "rejection"] as const)("removal rejects waiters and drops a late %s", async (outcome) => {
+        const tracker = await trackUnhandledRejections();
+        try {
+            const { entry, runs, answer } = createPendingColdLoad(false);
+            const loaded = expect(entry.whenLoaded()).rejects.toBeInstanceOf(CacheEntryRemovedError);
+            const fetched = expect(entry._fetch("join")).rejects.toBeInstanceOf(CacheEntryRemovedError);
+            const settle = vi.spyOn(entry, "_setMachine");
+
+            entry.complete();
+            await Promise.all([loaded, fetched]);
+            expect(entry._isInFlight).toBe(false);
+
+            if (outcome === "rejection") answer.reject(coldLoadError);
+            else answer.resolve(outcome === "hit" ? { data: 1 } : null);
+            await flushUnhandledRejections();
+
+            expect(runs).toHaveLength(0);
+            expect(settle).not.toHaveBeenCalled();
+            expect(tracker.unhandled).toEqual([]);
+        } finally {
+            tracker.stop();
+        }
+    });
+});
 
 // ==================== Sync-aborted stream runs (open-flag lifecycle) ====================
 
@@ -2260,7 +2596,7 @@ describe("QueryCacheEntry — invalidate() with a stream run in flight", () => {
 
 /**
  * `_fetch` on an entry that waits for a load (`pending` / `invalidating`) with
- * nothing in flight — the owner's `beforeQuery` round-trip, a hydrated state —
+ * nothing in flight — for example, an explicit initial state —
  * starts a run of its own instead of only awaiting one that may never come.
  */
 describe("QueryCacheEntry — _fetch with nothing in flight", () => {

@@ -63,7 +63,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
     private readonly _mapError: TMapError;
     private readonly _onCacheEntryAdded;
     private readonly _onQueryStarted;
-    private readonly _beforeQuery?;
     private readonly _allowStreamPatches: boolean;
     private readonly _invalidateInFlight: TInFlightPolicy | undefined;
     /** Core-only wiring handed to every entry (see {@link TQueryCacheEntryInternals}). */
@@ -88,7 +87,7 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
      */
     constructor(
         config: IResourceConfig<TArgs, TData>,
-        entryInternals: TQueryCacheEntryInternals = {},
+        entryInternals: TQueryCacheEntryInternals<TData> = {},
         revalidation?: IResourceRevalidation<TArgs, TData>,
     ) {
         this._queryFn = config.queryFn;
@@ -99,7 +98,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
         this._mapError = config.mapError ?? ((error) => error);
         this._onCacheEntryAdded = config.onCacheEntryAdded;
         this._onQueryStarted = config.onQueryStarted;
-        this._beforeQuery = config.beforeQuery;
         this._allowStreamPatches = config.allowStreamPatches ?? false;
         this._invalidateInFlight = config.invalidateInFlight;
         this._entryInternals = { ...entryInternals, onPromiseRunSettled: settleQueryRun };
@@ -185,8 +183,7 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
      * Synchronously return the cache entry for an already-serialized key.
      *
      * Unlike {@link getEntry}, the key is used for a direct cache lookup without
-     * serialization. Needed where only the serialized key is available — e.g.
-     * cross-tab sync, where raw args never leave the requesting tab.
+     * serialization.
      *
      * @param key - Serialized cache key (as produced by {@link serialize}).
      * @returns The cache entry, or `null` if not found.
@@ -353,9 +350,7 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
      * to settle and followed by a fresh run (`trail`; an open stream is
      * waited out), or taken as the answer (`join`). Rejects if the query
      * fails, the entry is removed, or `options.signal` aborts — which only
-     * detaches the caller. With cross-tab sync enabled, a cold entry may be
-     * filled from another tab's cache (`beforeQuery`) instead of this tab's
-     * own network round-trip; that round-trip is the entry's run in flight.
+     * detaches the caller.
      *
      * @param args - Query arguments (or a {@link TKeyed} wrapper).
      * @param options - See {@link TResourceFetchOptions}.
@@ -492,22 +487,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
         initialState?: TQueryEntryState<TArgs, TData>,
         isInvalidated = false,
     ): QueryCacheEntry<TArgs, TData> {
-        // ── beforeQuery sync intercept ──
-        // If beforeQuery is set AND there's no snapshot (initialState), intercept
-        // to ask other tabs for data before executing queryFn.
-        if (!initialState && this._beforeQuery && this._key) {
-            return this._createEntryWithBeforeQuery(keyed);
-        }
-
-        return this._createEntryDirect(keyed, initialState, isInvalidated);
-    }
-
-    /** Standard entry creation: queryFn auto-executes in constructor (unless hydrated). */
-    private _createEntryDirect(
-        keyed: TKeyed<TArgs>,
-        initialState?: TQueryEntryState<TArgs, TData>,
-        isInvalidated = false,
-    ): QueryCacheEntry<TArgs, TData> {
         // Capture the initial run's lifecycle context for onQueryStarted.
         // During the QueryCacheEntry constructor, _execute() fires synchronously,
         // calling wrappedQueryFn before `entry` is assigned. We save the context
@@ -568,56 +547,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
         if (initialRunLifecycle) {
             this._fireOnQueryStarted(entry, keyed.value, initialRunLifecycle);
         }
-
-        return entry;
-    }
-
-    /**
-     * Entry creation with the beforeQuery intercept: the first run asks other
-     * tabs first and falls back to queryFn. The round-trip is that run in
-     * flight (see `TQueryCacheEntryInternals.coldLoad`), so `invalidate()`,
-     * `fetch` and the other in-flight paths treat it as any run.
-     */
-    private _createEntryWithBeforeQuery(keyed: TKeyed<TArgs>): QueryCacheEntry<TArgs, TData> {
-        // queryFn is only reached after the round-trip, never during the
-        // constructor — `entry` is assigned by then.
-        const wrappedQueryFn = (keyedArgs: TKeyed<TArgs>, signal: AbortSignal): TQueryFnResult<TData> => {
-            const raw = this._callQueryFn(keyedArgs.value, signal);
-
-            if (!this._onQueryStarted) return raw;
-
-            const { result, lifecycle } = instrumentQueryRun(raw, signal);
-            this._fireOnQueryStarted(entry, keyedArgs.value, lifecycle);
-            return result;
-        };
-
-        const beforeQuery = this._beforeQuery!;
-        const resourceKey = this._key!;
-
-        const entry: QueryCacheEntry<TArgs, TData> = new QueryCacheEntry<TArgs, TData>(
-            {
-                queryFn: wrappedQueryFn,
-                retentionTime: this._entryRetentionTime(keyed),
-                keyedArgs: keyed,
-                resourceKey: this._key,
-                mapError: this._mapError,
-                errorSource: "query",
-                invalidateInFlight: this._invalidateInFlight,
-                beforeDevtoolsPush: undefined,
-                onStreamPatch: this._allowStreamPatches ? undefined : this._warnStreamPatch,
-            },
-            { ...this._entryInternals, coldLoad: () => beforeQuery(resourceKey, keyed.key) },
-        );
-        this._attachIntervalClock(entry, keyed);
-
-        // Register in cache immediately (UI sees pending state)
-        this._cache.set(keyed.key, entry);
-
-        entry.completed$.subscribe(() => {
-            this._cache.delete(keyed.key);
-        });
-
-        this._fireOnCacheEntryAdded(entry, keyed);
 
         return entry;
     }

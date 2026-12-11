@@ -137,7 +137,6 @@ const deleteProjectCommand = api.createCommand({
 - [Команда][command] — создание команд, опции и React-хук `useCommand`
 - [Ресурс][resource] — чтение данных и кэширование
 - [Патчинг][patching] — механизм оптимистичных обновлений и отката
-- [Broadcast][broadcast] — кросс-табовая синхронизация состояния
 - [Потоки данных][dataflows] — общая схема движения данных в Query
 
 
@@ -149,5 +148,4 @@ const deleteProjectCommand = api.createCommand({
 [cache-invalidation]: ../concepts/cache.md#инвалидация-тающей-записи
 [cache-inflight]: ../concepts/cache.md#инвалидация-в-полёте
 [api-res-options]: ../api/resource.md#опции
-[broadcast]: ./broadcast.md
 [dataflows]: ../concepts/dataflows.md

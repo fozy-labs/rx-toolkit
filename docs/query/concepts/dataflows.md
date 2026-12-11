@@ -21,8 +21,6 @@ sequenceDiagram
     participant Cache as Карта кэша
     participant Entry as QueryCacheEntry
     participant Query as queryFn
-    participant BQ as beforeQuery
-    participant Sync as SyncDriver
 
     UI->>Hook: useResource(args)
     Hook->>Clutch: switch(args)
@@ -46,24 +44,6 @@ sequenceDiagram
         Res->>Cache: get(key)
         Cache-->>Res: null
         Res->>Entry: new Entry(options)
-
-        opt beforeQuery настроен (sync: true)
-            Entry->>BQ: beforeQuery(key, keyedArgs) — первый запуск
-            BQ->>Sync: REQ { keys, reqId }
-            Note over Sync: BroadcastChannel.postMessage
-            Sync-->>BQ: RES { data } или таймаут
-
-            alt данные получены
-                BQ-->>Entry: hydrate(data)
-                Entry->>Entry: → success (без сетевого запроса)
-                Entry-->>Clutch: state$ → success
-                Clutch-->>Hook: success
-                Hook-->>UI: { status: success, data }
-            else таймаут
-                BQ-->>Entry: null
-                Note over Entry: тот же запуск вызывает queryFn
-            end
-        end
 
         Entry->>Query: queryFn(args, abortSignal)
         Query-->>Entry: Promise (pending)
@@ -442,80 +422,12 @@ sequenceDiagram
 ---
 
 
-## Кросс-табовая синхронизация
-
-> Синхронизация построена на PULL-модели: вкладка, которой нужны данные, запрашивает их у других вкладок через `beforeQuery` хук и `BroadcastChannel`. Вкладки **не** рассылают данные проактивно после успешного запроса.
-
-```mermaid
-sequenceDiagram
-    participant UI as React-компонент
-    participant Hook as useResource
-    participant Clutch as Clutch
-    participant Res as Resource
-    participant Entry as QueryCacheEntry
-    participant BQ as beforeQuery
-    participant Sync as SyncDriver
-    participant Sync2 as SyncDriver (отвечающий)
-    participant Cache2 as Карта кэша
-    participant Query as queryFn
-
-    Note over UI, Sync: Tab B — запрашивающая вкладка
-    Note over Sync2, Cache2: Tab A — вкладка с данными (success)
-
-    Note over Res: Cache miss — создание новой записи<br/>(подробнее см. «Cache miss»)
-    Res->>Entry: new Entry(options)
-
-    opt beforeQuery настроен (sync: true)
-        Entry->>BQ: beforeQuery(key, keyedArgs) — первый запуск
-        BQ->>Sync: REQ { keys, reqId }
-        Note over Sync: BroadcastChannel.postMessage
-        Sync-->>Sync2: ISyncMessage { type: "REQ", reqId, keys }
-
-        alt данные получены
-            Sync2->>Cache2: get(key)
-            Cache2-->>Sync2: Entry (success, data)
-            Sync2-->>Sync: ISyncMessage { type: "RES", reqId, data }
-            Sync-->>BQ: RES { data }
-            BQ-->>Entry: hydrate(data)
-            Entry->>Entry: → success (queryFn не вызывается)
-            Note over Entry: Мгновенный кэш-хит —<br/>рендер без сетевого запроса
-            Entry-->>Clutch: state$ → success
-            Clutch-->>Hook: success
-            Hook-->>UI: { status: success, data }
-        else таймаут
-            Note over Sync2: Нет данных / нет других вкладок → нет ответа
-            Note over BQ: Таймаут — RES не получен
-            BQ-->>Entry: null
-            Note over Entry: тот же запуск вызывает queryFn
-        end
-    end
-
-    Entry->>Query: queryFn(args, abortSignal)
-    Note over Query: Сетевой запрос
-
-    alt ответ OK
-        Query-->>Entry: data
-        Entry->>Entry: → success
-        Entry-->>Clutch: state$ → success
-        Clutch-->>Hook: success
-        Hook-->>UI: { status: success, data }
-    else ошибка
-        Query-->>Entry: error
-        Entry->>Entry: → error
-        Entry-->>Clutch: state$ → error
-        Clutch-->>Hook: error
-        Hook-->>UI: { status: error, error }
-    end
-```
-
-
 ## См. также
 
 - [Состояние записи запроса][entry-state] — статусы и переходы, на которых построены все потоки
 - [Система кэширования][cache] — жизненный цикл записей и `retentionTime`
 - [Оптимистичные обновления (links)][usage-links] — `optimisticUpdate` и `invalidate` в действии
 - [Сцепление][clutch] — SWR-наблюдатель, транслирующий состояние записи в UI
-- [Кросс-табовая синхронизация][usage-broadcast] — настройка `syncDriver` и `broadcastSyncDriver`
 
 
 [clutch]: clutch.md
@@ -523,4 +435,3 @@ sequenceDiagram
 [cache]: cache.md
 [cache-invalidation]: cache.md#инвалидация-тающей-записи
 [usage-links]: ../usage/links.md
-[usage-broadcast]: ../usage/broadcast.md

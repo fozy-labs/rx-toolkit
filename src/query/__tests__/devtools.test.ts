@@ -221,19 +221,21 @@ describe("query devtools — action names", () => {
 
         expect(devtools.actions()).toEqual(["success", "patch", "patch-settled"]);
     });
-    it('labels cross-tab data as "sync"', async () => {
+
+    it('labels a cold-load hit as "cold-load"', async () => {
         const devtools = installDevtools();
-        const resource = createResource<number, string>({
-            key: "user",
-            queryFn: async () => "from-server",
-            beforeQuery: async () => ({ data: "from-tab" }),
-        });
+        const entry = new QueryCacheEntry<number, string>(
+            {
+                keyedArgs: toKeyed(1),
+                queryFn: async () => "from-query",
+                resourceKey: "user",
+                retentionTime: false,
+            },
+            { coldLoad: async () => ({ data: "from-cold-load" }) },
+        );
 
-        resource.getEntry(1, true);
-        await flushMicrotasks();
-        await flushMicrotasks();
-
-        expect(devtools.actions()).toEqual(["sync"]);
+        await expect(entry.whenLoaded()).resolves.toBe("from-cold-load");
+        expect(devtools.actions()).toEqual(["cold-load"]);
     });
 
     it("sends $COMPLETED without an action name when the entry is removed", async () => {

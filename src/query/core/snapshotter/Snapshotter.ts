@@ -140,7 +140,7 @@ export class Snapshotter {
 
                 // Pending optimistic patches are not persisted, only the data
                 // the entry vouches for; an entry left with none by a
-                // consistency violation is skipped — mirrors Syncer.
+                // consistency violation is skipped.
                 const confirmed = confirmedData(state);
                 if (!confirmed) continue;
 

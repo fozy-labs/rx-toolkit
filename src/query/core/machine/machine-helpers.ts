@@ -275,10 +275,9 @@ export function processAllPatches<TArgs, TData>(
 
 /**
  * The data an entry vouches for: the server's answer with its committed
- * patches folded in, without the pending ones — what a snapshot persists and
- * another tab is seeded with. `null` when there is none: no data yet, or a
- * consistency violation made the data shown something other than a server
- * answer until the next one lands.
+ * patches folded in, without the pending ones — what a snapshot persists.
+ * `null` when there is none: no data yet, or a consistency violation made the
+ * data shown something other than a server answer until the next one lands.
  */
 export function confirmedData<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): { data: TData } | null {
     if (!isDataState(state)) return null;

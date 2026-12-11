@@ -48,13 +48,11 @@ export interface TQueryCacheEntryInternals<TData = never> {
     /** See {@link TRevalidateInRun}. */
     revalidateInRun?: TRevalidateInRun;
     /**
-     * Where the entry's cold load looks first — the other tabs' cache
-     * (`beforeQuery`). Consulted by the first run only, and only when no
-     * `initialState` is given: an answer settles the run (`sync`); `null` or
-     * a rejection falls through to the queryFn within the same run. The whole
-     * round-trip is that run in flight, so every in-flight policy applies to
-     * it — `cancel` drops it (a late answer is ignored), `trail` waits for it
-     * and whatever it falls through to, `join` takes its outcome.
+     * Supplies data for the first run when no `initialState` is given. A hit
+     * settles the run; `null`, a rejection or a throw falls through to `queryFn`
+     * within the same run. The wait counts as part of the run in flight:
+     * `cancel` drops it (a late result is ignored), `trail` waits for the run
+     * including any fallback query, and `join` takes its outcome.
      */
     coldLoad?: () => Promise<{ data: TData } | null>;
     /**
@@ -483,8 +481,9 @@ export class QueryCacheEntry<TArgs, TData>
      * data is re-queried, a failure retried, and the fresh result awaited. An
      * entry `pending` / `invalidating` with nothing in flight — a hydrated or
      * marked state — starts a run of its own too: a fetch never only awaits a
-     * load that may not come. A cold load's round-trip to other tabs
-     * ({@link TQueryCacheEntryInternals.coldLoad}) is a run in flight.
+     * load that may not come. Waiting for the
+     * {@link TQueryCacheEntryInternals.coldLoad | cold-load hook} counts as a
+     * run in flight.
      *
      * The wait holds the entry, so a mark turns into its run even on an entry
      * nobody else holds.
@@ -869,9 +868,9 @@ export class QueryCacheEntry<TArgs, TData>
 
     /**
      * @internal Start a run: the first one on creation, and every re-fetch
-     * path in here. The first run goes through the cold load, if any (see
-     * {@link TQueryCacheEntryInternals.coldLoad}). Aborts
-     * the run in flight, if any, and clears the revalidation mark — the run
+     * path in here. The first run goes through the
+     * {@link TQueryCacheEntryInternals.coldLoad | cold-load hook}, if supplied.
+     * Aborts the run in flight, if any, and clears the revalidation mark — the run
      * that starts here goes out after whatever set the mark.
      *
      * @param invalidationPolicy - The in-flight policy of the invalidation the
@@ -948,7 +947,7 @@ export class QueryCacheEntry<TArgs, TData>
 
                 const machine = this._machine;
                 if (machine.status === "pending") {
-                    this._setMachine(machine.success(result.data), "sync");
+                    this._setMachine(machine.success(result.data), "cold-load");
                 } else {
                     console.warn(`[QueryCacheEntry] received cold-load data in unexpected state: ${machine.status}`);
                 }

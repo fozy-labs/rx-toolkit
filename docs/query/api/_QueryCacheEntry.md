@@ -66,7 +66,7 @@
     он игнорируется — запись принимает только данные от актуального запроса.
 
 
-> Запись может быть инициализирована из снапшота — например, при [кросс-табовой синхронизации][broadcast-usage] или при восстановлении состояния.
+> При восстановлении состояния запись может быть инициализирована из снимка.
 
 
 ## Патчинг
@@ -90,9 +90,7 @@
 [cache-normalize]: ../concepts/cache.md#нормализация-результата
 [resource-api]: ./resource.md
 [command-api]: ./command.md
-[query-execution]: #выполнение-запроса
 [patching-section]: #патчинг
-[broadcast-usage]: ../usage/broadcast.md
 [snapshot-usage]: ../usage/snapshot.md
 [cache-holds]: ../concepts/cache.md#кто-удерживает-запись
 [cache-invalidation]: ../concepts/cache.md#инвалидация-тающей-записи

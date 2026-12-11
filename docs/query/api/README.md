@@ -31,8 +31,6 @@ const api = createApi({
 | `commandRetentionTime`  | `number` \| `false` \| `((args: unknown, state) => number \| false)` | `0`               | Время удержания кэша команд. `false` — не удалять. Функция вычисляется на каждом переходе записи в удержание; `state` — состояние записи команды без варианта `idle`, `args` типизированы `unknown`. Собственный `retentionTime` [команды](./command.md#опции) заменяет её целиком. См. [время удержания записи][удержание]. |
 | `initialSnapshot`    | `TApiSnapshot` \| `null`  | `null`            | Начальный [снимок] состояния всех ресурсов (для SSR или гидрации).                                                              |
 | `snapshotValidTime`  | `number` \| `false`       | `false`           | Время валидности данных в снимке. `false` - данные в [снимке][снимок] считаются всегда валидными.                               |
-| `defaultSync`        | `'none'` \| `'resources'` \| `'all'` | `'none'`          | Режим синхронизации по умолчанию для ресурсов. `'none'` — выключена, `'resources'` / `'all'` — включена. Команды не поддерживают синхронизацию. |
-| `syncDriver`         | `ISyncDriver`             | `undefined`       | Драйвер для [синхронизации][синхронизация] состояния между несколькими экземплярами API (например, в разных вкладках браузера). |
 | `onCacheEntryAdded`  | `TLifecycleHookOption<(args, ctx) => void>` | —                 | Хук жизненного цикла уровня API — вызывается при создании любой кэш-записи. Принимает один хук или их массив. См. [lifecycle hooks][lifecycle]. |
 | `onQueryStarted`     | `TLifecycleHookOption<(args, ctx) => void \| Promise<void>>` | — | Хук жизненного цикла уровня API — вызывается при каждом запуске `queryFn`. Принимает один хук или их массив. См. [lifecycle hooks][lifecycle]. |
 | `mapError`           | `(error: unknown, ctx: TErrorContext) => TError` | `identity` | Нормализует любую сырую ошибку запроса/мутации в типизированную. Тип возвращаемого значения становится `TError` — типом поля `error` во всех состояниях ресурсов и команд. См. [Типизация ошибок](#типизация-ошибок-maperror). |
@@ -104,13 +102,11 @@ if (error && NetError.is(error)) {
 - [Проекционный ресурс](../usage/projection-resource.md)
 - [Команда](../usage/command.md)
 - [Снимок (SSR / гидрация)](../usage/snapshot.md)
-- [Синхронизация между вкладками](../usage/broadcast.md)
 - [Lifecycle hooks](../usage/lifecycle.md)
 
 
 [снимок]: ../usage/snapshot.md
 [удержание]: ../concepts/cache.md#время-удержания-записи
-[синхронизация]: ../usage/broadcast.md
 [lifecycle]: ../usage/lifecycle.md
 [ресурс]: ../usage/resource.md
 [проекционный ресурс]: ../usage/projection-resource.md

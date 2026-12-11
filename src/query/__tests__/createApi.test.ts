@@ -7,8 +7,6 @@ import { composeHooks } from "@/query/core/api";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type {
     IPlugin,
-    ISyncDriver,
-    ISyncMessage,
     TApiSnapshot,
     TCommandEntryIdleState,
     TCommandEntryState,
@@ -26,22 +24,6 @@ function createMockPlugin(name: string, overrides?: Partial<IPlugin>): IPlugin {
         augmentResource: vi.fn(() => ({})),
         augmentCommand: vi.fn(() => ({})),
         ...overrides,
-    };
-}
-
-function createMockSyncDriver(): ISyncDriver & {
-    simulateMessage: (msg: ISyncMessage) => void;
-} {
-    let onMessage: ((msg: ISyncMessage) => void) | null = null;
-    return {
-        connect: vi.fn((cb) => {
-            onMessage = cb;
-        }),
-        disconnect: vi.fn(),
-        send: vi.fn(),
-        simulateMessage(msg) {
-            onMessage?.(msg);
-        },
     };
 }
 
@@ -720,60 +702,6 @@ describe("createApi.resetAll", () => {
         // After reset, command entries should be cleared
         expect(command.getEntry("default")).toBeNull();
     });
-
-    it("resetAll calls syncer.cleanup when syncDriver is present", () => {
-        const driver = createMockSyncDriver();
-        const api = createApi({ syncDriver: driver });
-
-        api.resetAll();
-
-        // Syncer cleanup disconnects and reconnects
-        expect(driver.disconnect).toHaveBeenCalled();
-    });
-});
-
-// ==================== Sync Driver ====================
-
-describe("createApi — sync driver", () => {
-    it("syncer.connect is called at API creation when syncDriver is provided", () => {
-        const driver = createMockSyncDriver();
-        createApi({ syncDriver: driver });
-        expect(driver.connect).toHaveBeenCalledTimes(1);
-    });
-
-    it("no syncer when syncDriver is not provided", () => {
-        // Simply verify no crash when creating resources without sync
-        const api = createApi();
-        const resource = api.createResource({
-            queryFn: dummyQueryFn,
-            sync: true, // sync flag ignored without driver
-        });
-        expect(resource).toBeDefined();
-    });
-
-    it("defaultSync 'none' does not enable sync on resources by default", () => {
-        const driver = createMockSyncDriver();
-        const api = createApi({ syncDriver: driver, defaultSync: "none" });
-
-        // Resource without explicit sync=true should not get beforeQuery
-        const resource = api.createResource({
-            key: "items",
-            queryFn: dummyQueryFn,
-        });
-        expect(resource).toBeDefined();
-    });
-
-    it("resource with sync: true gets beforeQuery when syncDriver is present", () => {
-        const driver = createMockSyncDriver();
-        const api = createApi({ syncDriver: driver, defaultSync: "none" });
-
-        const resource = api.createResource({
-            key: "items",
-            queryFn: dummyQueryFn,
-            sync: true,
-        });
-        expect(resource).toBeDefined();
-    });
 });
 
 // ==================== Snapshot Hydration ====================
@@ -1379,7 +1307,7 @@ describe("createApi — key prefixing edge cases", () => {
         expect(command).toBeDefined();
     });
 
-    it("multiple resources with same key — last one tracked in resourcesByKey", async () => {
+    it("snapshots the last resource when two populated resources share a key", async () => {
         const api = createApi();
         const r1 = api.createResource({
             key: "dup",
@@ -1390,14 +1318,11 @@ describe("createApi — key prefixing edge cases", () => {
             queryFn: async () => "second",
         });
 
-        // Both are tracked in resources array (both reset on resetAll)
-        // The second one should be the one in resourcesByKey map
-        // We can verify by triggering r2 and checking snapshot
+        r1.getEntry(undefined as void, true);
         r2.getEntry(undefined as void, true);
         await flushMicrotasks();
 
         const snapshot = api.getSnapshot();
-        // "dup" key should have entries from r2
         const dupEntries = snapshot.resources["dup"];
         expect(dupEntries).toBeDefined();
         expect((Object.values(dupEntries.entries)[0] as any).data).toBe("second");

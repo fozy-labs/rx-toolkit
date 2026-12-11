@@ -23,7 +23,6 @@ import { ProjectionRuntime } from "../projection-resource/ProjectionRuntime";
 import { Resource } from "../resource/Resource";
 import { EnvironmentMonitor } from "../revalidator";
 import { Snapshotter } from "../snapshotter";
-import { Syncer } from "../syncer";
 
 import { DEFAULT_COMMAND_RETENTION_TIME, DEFAULT_RESOURCE_RETENTION_TIME } from "./constants";
 import { mergeHooks } from "./mergeHooks";
@@ -69,7 +68,6 @@ function hasRevalidation<TArgs, TData>(options: TInvalidateOnOptions<TArgs, TDat
 export class Api implements IApi {
     private readonly resources: Resource<any, any>[] = [];
     private readonly commands: Command<any, any>[] = [];
-    private readonly resourcesByKey = new Map<string, Resource<any, any>>();
 
     private readonly keyPrefix: string | null;
     private readonly plugins: NonNullable<TCreateApiOptions["plugins"]>;
@@ -80,7 +78,6 @@ export class Api implements IApi {
     private readonly apiOnCacheEntryAdded: TCreateApiOptions["onCacheEntryAdded"];
     private readonly apiOnQueryStarted: TCreateApiOptions["onQueryStarted"];
     private readonly apiMapError: TMapError;
-    private readonly syncer: Syncer | null;
     private readonly environment: EnvironmentMonitor;
     private readonly apiInvalidateOn: TCreateApiOptions["invalidateOn"];
 
@@ -103,22 +100,12 @@ export class Api implements IApi {
             options?.environmentDriver === undefined ? browserEnvironmentDriver() : options.environmentDriver;
         this.environment = new EnvironmentMonitor(environmentDriver);
 
-        const syncDriver = options?.syncDriver;
-        const defaultSync = options?.defaultSync ?? "none";
-
-        this.syncer = syncDriver
-            ? new Syncer({ syncDriver, keyPrefix: this.keyPrefix, defaultSync, resourcesByKey: this.resourcesByKey })
-            : null;
-
         // Install plugins
         for (const plugin of this.plugins) {
             plugin.install({ keyPrefix: this.keyPrefix ?? "" });
         }
 
         this.applyApiAugments();
-
-        // Connect sync driver after setup
-        this.syncer?.connect();
     }
 
     /**
@@ -162,7 +149,7 @@ export class Api implements IApi {
      */
     private _createResource<TArgs, TData>(
         opts: TResourceOptions<TArgs, TData>,
-        entryInternals: TQueryCacheEntryInternals = {},
+        entryInternals: TQueryCacheEntryInternals<TData> = {},
     ): IResource<TArgs, TData> {
         const invalidateOn =
             opts.invalidateOn === false
@@ -201,8 +188,6 @@ export class Api implements IApi {
                 ? undefined
                 : this.snapshotter.hydrateResource(opts.key, opts.snapshotValidTime);
 
-        const syncEnabled = this.syncer && this.syncer.isResourceSyncEnabled(opts);
-
         const config: IResourceConfig<TArgs, TData> = {
             queryFn: opts.queryFn,
             key: effectiveKey,
@@ -216,19 +201,12 @@ export class Api implements IApi {
             snapshotable: opts.snapshotable,
             allowStreamPatches: opts.allowStreamPatches,
             invalidateInFlight: opts.invalidateInFlight,
-            beforeQuery: syncEnabled
-                ? (this.syncer!.beforeQuery as IResourceConfig<TArgs, TData>["beforeQuery"])
-                : undefined,
         };
 
         const resource = new Resource<TArgs, TData>(config, entryInternals, revalidation);
 
         // Track for resetAll / getSnapshot
         this.resources.push(resource);
-
-        if (effectiveKey) {
-            this.resourcesByKey.set(effectiveKey, resource);
-        }
 
         // Plugin augmentation
         let augmented: Record<string, unknown> = {};
@@ -257,13 +235,12 @@ export class Api implements IApi {
 
         // An ordinary resource caching one entry per id-set, so clutches, hooks,
         // SWR and plugin augmentation work unchanged; the runtime deduplicates
-        // the network traffic underneath. Cross-tab sync is disabled: it would
-        // fill id-set entries bypassing the per-id item cache. Snapshots are
-        // disabled too: the id-set entries are derived projections — the
-        // wrapped resource owns the data that goes into SSR snapshots. The
-        // generic stream-patch warning is suppressed: projection runs are always
-        // open streams (live item-cache projections), and the runtime raises
-        // its own, more precise set-local patch warning instead. An id-set
+        // the network traffic underneath. Snapshots are disabled: the id-set
+        // entries are derived projections, and the wrapped resource owns the
+        // data that goes into SSR snapshots. The generic stream-patch warning
+        // is suppressed: projection runs are always open streams (live
+        // item-cache projections), and the runtime raises its own, more
+        // precise set-local patch warning instead. An id-set
         // entry never restarts its run to revalidate: the live run re-fetches
         // its ids through the wrapped resource under the in-flight policy
         // (`revalidateInRun`), and re-emits once the fresh items land. Automatic
@@ -282,7 +259,6 @@ export class Api implements IApi {
                 onQueryStarted: opts.onQueryStarted,
                 invalidateInFlight: opts.invalidateInFlight,
                 snapshotable: false,
-                sync: false,
                 allowStreamPatches: true,
                 invalidateOn: false,
             },
@@ -358,8 +334,5 @@ export class Api implements IApi {
             command.reset();
         }
         this.snapshotter.clear();
-
-        // Clean up sync state and reconnect
-        this.syncer?.cleanup();
     };
 }
