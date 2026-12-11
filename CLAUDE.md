@@ -40,7 +40,6 @@ pnpm run demos                   # demos vite server
     - `projection-resource/` — per-item projections over a batched request.
     - `patcher/` — optimistic updates via Immer patches, rebased on the server response.
     - `snapshotter/` — SSR snapshots and hydration.
-    - `syncer/` — cross-tab sync.
     - `api/` — Api container, hook composition.
     - `errors/` — typed error classes.
   - `react/` — `ReactHooksPlugin`.

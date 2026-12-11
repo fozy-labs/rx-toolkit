@@ -31,7 +31,6 @@ const usersResource = api.createResource({
 | `placeholderData`    | `(args: TArgs, previous: { data, args } \| null) => { data } \| null` | —       | Данные, которые показать, пока для `args` в кэше ничего нет. См. [placeholderData](#placeholderdata). |
 | `snapshotValidTime`  | `number \| false`                                           | наследуется от API | Время (мс) валидности гидрированных из снимка данных (в [API][api-readme] по умолчанию `false`). См. [снимок][usage-snapshot]. |
 | `snapshotable`       | `boolean`                                                   | `true`            | При `false` ресурс не попадает в `getSnapshot()` и не гидрируется из `initialSnapshot` (даже с заданным `key`). Для производных ресурсов, чьи данные принадлежат другому ресурсу; [проекционные ресурсы][usage-projection] выставляют это автоматически. |
-| `sync`               | `boolean`                                                   | `false`           | Включить/отключить [кросс-табовую синхронизацию][usage-broadcast]. Игнорируется, если `syncDriver` не задан в API. |
 | `allowStreamPatches` | `boolean`                                                   | `false`           | Подавляет однократное предупреждение при `createPatch` на записи с открытым [стримом][usage-stream] (эмиссии ребейзят активные патчи, закоммиченный патч растворяется в следующей эмиссии). |
 
 
@@ -39,7 +38,6 @@ const usersResource = api.createResource({
 
 | Опция         | Тип                                                     | По умолчанию | Описание                   |
 |---------------|---------------------------------------------------------|--------------|----------------------------|
-| `beforeQuery` | `(resourceKey: string, entryKey: string) => Promise<{ data: TData } \| null>` | —            | Вызывается перед `queryFn`. Вернув `{ data }`, подменяет результат запроса; `null` — запрос выполняется как обычно. Внутренний хук [кросс-табовой синхронизации][usage-broadcast]. |
 | `mapError`    | `TMapError`                                             | `identity`   | Нормализатор ошибок; проставляется из `createApi({ mapError })`. |
 | `snapshot`    | `TResourceSnapshot`                                     | —            | Записи для гидрации из [снимка][usage-snapshot]. |
 
@@ -203,8 +201,6 @@ void bound.resource.prefetch(bound.args);
 
 `prefetch(args, { force: true })` — fire-and-forget аналог `fetch`: прогревает кэш заведомо свежими данными (существующую запись перезапрашивает, упавшую ретраит), при этом никогда не реджектит.
 
-> При включённой [кросс-табовой синхронизации][usage-broadcast] (`sync: true`) холодная запись сначала спрашивает данные у других вкладок (`beforeQuery`): `fetch` и `prefetch({ force: true })`, создающие **холодную** запись, могут отдать данные соседней вкладки вместо собственного сетевого запроса. Ожидание ответа вкладок — запрос записи в полёте: `fetch` на такой записи идёт по своему `inFlight` — `join` дожидается ответа (а при его отсутствии — запроса, в который ожидание перешло), `cancel` (по умолчанию) отправляет свой запрос, `trail` отправляет его после ответа. «Свежесть» здесь означает «свежее содержимое кэша», а не гарантированный запрос из этой вкладки.
-
 ```typescript
 // TanStack Router loader: данные нужны для рендера → ensure (abort-aware)
 export const Route = createFileRoute('/users/$id')({
@@ -287,7 +283,6 @@ void usersResource.prefetch({ page: 1 });
 [cache-invalidation]: ../concepts/cache.md#инвалидация-тающей-записи
 [cache-inflight]: ../concepts/cache.md#инвалидация-в-полёте
 [usage-links]: ../usage/links.md
-[usage-broadcast]: ../usage/broadcast.md
 [usage-snapshot]: ../usage/snapshot.md
 [usage-stream]: ../usage/stream-query.md
 [usage-projection]: ../usage/projection-resource.md

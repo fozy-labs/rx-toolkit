@@ -8,7 +8,6 @@
 На сервере создавайте api на каждый запрос и не делите его между пользователями.
     Кэш живёт в api: модульный api общий для всех запросов процесса,
     и данные одного пользователя попадут и в рендер, и в `getSnapshot()` другого.
-`syncDriver` на сервере не передавайте — см. [broadcast][broadcast-server].
 
 
 ## getSnapshot()
@@ -92,5 +91,4 @@ const api = createApi({
 [api-readme]: ../api/README.md
 [cache-holds]: ../concepts/cache.md#кто-удерживает-запись
 [cache-invalidation]: ../concepts/cache.md#инвалидация-тающей-записи
-[broadcast-server]: ./broadcast.md#на-сервере-ssr
 [patching-violation]: ../concepts/patching.md#нарушение-консистентности

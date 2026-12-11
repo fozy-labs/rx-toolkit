@@ -37,7 +37,6 @@ function UsersList({ page }: { page: number }) {
 - **[Автоматическая ревалидация](usage/auto-revalidation.md)** — обновление при возврате фокуса, сети и по интервалу
 - **Оптимистичные обновления** — Immer-патчи с автоматическим ребейсом при ответе сервера
 - **SSR / гидрация** — снимки кеша для серверного рендеринга
-- **Кросс-табовая синхронизация** — новая запись ресурса берёт данные из кэша другой вкладки через BroadcastChannel вместо сетевого запроса
 - **Система плагинов** — расширение ресурсов, команд и самого `api` через `createApi({ plugins: [...] })`
 
 
@@ -53,7 +52,6 @@ function UsersList({ page }: { page: number }) {
 | **Понять внутреннее устройство** | [concepts/query-entry-state.md][entry-state] → [concepts/cache.md][cache] → [concepts/clutch.md][clutch] |
 | **Оптимистичные обновления** | [concepts/patching.md][patching] → [usage/links.md][links] |
 | **SSR / гидрация** | [usage/snapshot.md][snapshot] |
-| **Кросс-табовая синхронизация** | [usage/broadcast.md][broadcast] |
 | **API-справочник** | [api/README.md][api] → [api/resource.md][api-resource] → [api/command.md][api-command] |
 | **Написание плагинов** | [usage/plugins.md][plugins] |
 
@@ -71,7 +69,6 @@ function UsersList({ page }: { page: number }) {
 [patching]: concepts/patching.md
 [links]: usage/links.md
 [snapshot]: usage/snapshot.md
-[broadcast]: usage/broadcast.md
 [api]: api/README.md
 [api-resource]: api/resource.md
 [api-command]: api/command.md

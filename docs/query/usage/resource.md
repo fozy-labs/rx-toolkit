@@ -286,7 +286,6 @@ clutch.switch(SKIP);        // idle: data: null, dataSource: "none"
 - [Состояние записи запроса][entry-state] — детали переходов между статусами
 - [Кэш][cache] — система кэширования записей
 - [Сцепление][clutch] — SWR-наблюдатель, связывающий UI с записью кэша
-- [Кросс-табовая синхронизация][broadcast] — синхронизация кэша между вкладками
 
 [command]: ./command.md
 [stream-query]: ./stream-query.md
@@ -306,5 +305,4 @@ clutch.switch(SKIP);        // idle: data: null, dataSource: "none"
 [clutch-transitions]: ../api/resource-clutch.md#переходы
 [api-getstate]: ../api/resource.md#getstate
 [placeholder]: ../api/resource.md#placeholderdata
-[broadcast]: ./broadcast.md
 [patching]: ../concepts/patching.md

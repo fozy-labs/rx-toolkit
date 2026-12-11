@@ -344,7 +344,6 @@ export interface TResourceOptions<TArgs, TData> {
      * automatically). Defaults to `true`.
      */
     snapshotable?: boolean;
-    sync?: boolean;
     /**
      * Suppresses the one-time warning logged when an optimistic patch is
      * created while a query stream is open. While the stream lives, every
@@ -385,8 +384,6 @@ export interface IResourceConfig<TArgs, TData> {
     snapshot?: TResourceSnapshot;
     /** When `false`, the resource is skipped by `Snapshotter.getSnapshot`. Defaults to `true`. */
     snapshotable?: boolean;
-    /** Cross-tab sync hook: called before queryFn to check if another tab has cached data. */
-    beforeQuery?: (resourceKey: string, entryKey: string) => Promise<{ data: TData } | null>;
     /** See {@link TResourceOptions.allowStreamPatches}. Defaults to `false`. */
     allowStreamPatches?: boolean;
     /** See {@link TResourceOptions.invalidateInFlight}. Defaults to `"cancel"`. */

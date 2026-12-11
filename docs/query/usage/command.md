@@ -256,13 +256,11 @@ clutch.setEntryKey('my-mutation-3');
 - [Состояние записи запроса][entry-state] — детали переходов между статусами
 - [Система кэширования][cache] — жизненный цикл записей кэша
 - [Сцепление][clutch] — реактивный наблюдатель, транслирующий состояние в UI
-- [Broadcast][broadcast] — синхронизация между вкладками; команды в ней не участвуют
 
 [resource]: ./resource.md
 [entry-state]: ../concepts/query-entry-state.md
 [cache]: ../concepts/cache.md
 [clutch]: ../concepts/clutch.md
-[broadcast]: ./broadcast.md
 [api-command]: ../api/command.md
 [api-cmd-clutch]: ../api/command-clutch.md
 [lifecycle]: ./lifecycle.md

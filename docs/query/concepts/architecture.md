@@ -35,11 +35,9 @@ graph TD
     end
 
     QUERYFN["queryFn"]
-    SYNC["SyncDriver"]
 
     CREATE_API -- "создаёт ресурс" --> RES
     CREATE_API -- "создаёт команду" --> CMD
-    CREATE_API -. "инжектирует beforeQuery" .-> RES
 
     REACT_PLG -.-> IPLUG
     IPLUG -. "расширяет ресурс" .-> RES
@@ -54,8 +52,6 @@ graph TD
 
     CMD -- "инвалидация" --> LINK
     LINK -- "invalidate" --> RES
-
-    RES -. "beforeQuery (pull)" .-> SYNC
 
     HOOKS -- "создаёт" --> CLUTCH
     CLUTCH -- "наблюдает" --> ENTRY
@@ -93,8 +89,6 @@ graph TD
 
 - **queryFn** — пользовательская функция запроса данных. Вызывается записью кэша для получения данных с сервера. Для ресурсов принимает `(args, abortSignal)`, для команд — `(args)`.
 
-- **SyncDriver** — абстракция кросс-табовой синхронизации кэша. Работает по PULL-модели: перед выполнением `queryFn` ресурс вызывает внутренний хук `beforeQuery`, инжектированный `createApi` при создании ресурса. Через `beforeQuery` ресурс запрашивает данные у других табов (REQ). Если другой таб отвечает (RES), запись гидрируется в success-состояние и `queryFn` не вызывается. Если ответа нет — `queryFn` выполняется штатно. `SyncDriver` не связан с картой кэша или записями кэша напрямую. Встроенная реализация — `broadcastSyncDriver` на основе BroadcastChannel API. Подробнее — [broadcast.md][usage-broadcast].
-
 ## Глоссарий
 
 | Термин | Определение |
@@ -113,7 +107,6 @@ graph TD
 | **queryFn** | Пользовательская функция запроса/мутации. Для ресурсов: `(args, abortSignal) => Promise<TData>`, для команд: `(args) => Promise<TData>` |
 | **Keyed-аргументы** (keyedArgs) | Аргументы, обёрнутые в `TKeyed<TArgs>` — пара `{ value, key }` с предвычисленным ключом кэша. См. [keyed.md][keyed] |
 | **Время удержания** (retentionTime) | Время (мс) удержания записи кэша после потери подписчиков. По умолчанию 60 с для ресурсов, 0 для команд |
-| **SyncDriver** | Абстракция кросс-табовой синхронизации (PULL-модель через `beforeQuery`). Не связан с картой кэша или записями напрямую. Встроенная реализация — `broadcastSyncDriver`. См. [broadcast.md][usage-broadcast] |
 
 ## См. также
 
@@ -121,7 +114,6 @@ graph TD
 - [Кэш][cache] — устройство карты кэша и CacheEntry, retention-таймер, GC
 - [Состояние записи запроса][entry-state] — пять статусов, переходы и патчинг
 - [Сцепление][clutch] — SWR-наблюдатель, fallback-данные, подписки
-- [Кросс-табовая синхронизация][usage-broadcast] — broadcastSyncDriver, настройка SyncDriver
 - [Плагины][usage-plugins] — IPlugin, расширение ресурсов и команд
 
 [readme]: ../README.md
@@ -134,6 +126,5 @@ graph TD
 [usage-snapshot]: ../usage/snapshot.md
 [usage-links]: ../usage/links.md
 [usage-plugins]: ../usage/plugins.md
-[usage-broadcast]: ../usage/broadcast.md
 [dataflows]: dataflows.md
 [keyed]: keyed.md

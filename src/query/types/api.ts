@@ -10,7 +10,7 @@ import type {
 } from "./plugin-hkt";
 import type { TProjectionResourceOptions } from "./projection-resource";
 import type { IResource, TResourceEntryIdleState, TResourceEntryState, TResourceOptions } from "./resource";
-import type { ISyncDriver, TApiSnapshot } from "./snapshot";
+import type { TApiSnapshot } from "./snapshot";
 
 // ==================== Error Mapping Types ====================
 
@@ -127,12 +127,6 @@ export interface TCreateApiOptions<TPlugins extends readonly IPlugin[] = readonl
     >;
     initialSnapshot?: TApiSnapshot | null;
     snapshotValidTime?: number | false;
-    /**
-     * Default of {@link TResourceOptions.sync}. Commands never sync, so
-     * `"all"` is the same as `"resources"`.
-     */
-    defaultSync?: "none" | "resources" | "all";
-    syncDriver?: ISyncDriver;
     /**
      * Default automatic revalidation policy for resources. Resource-level
      * `invalidateOn` values replace matching keys and inherit the rest.

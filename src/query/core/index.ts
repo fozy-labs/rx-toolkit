@@ -5,4 +5,3 @@ export * from "./resource";
 export * from "./command";
 export * from "./cache";
 export * from "./snapshotter";
-export * from "./syncer";
