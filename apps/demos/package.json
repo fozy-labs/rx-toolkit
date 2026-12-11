@@ -7,19 +7,16 @@
     "dev": "vite",
     "build": "vite build",
     "ts-check": "tsc --noEmit",
-    "lint": "eslint src/",
-    "statechart:generate": "statechart-convert src/examples/statechart/square.mmd"
+    "lint": "eslint src/"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^5.2.8",
     "@fozy-labs/rx-toolkit": "link:../..",
-    "@fozy-labs/statechart-viz": "0.4.0",
     "@heroui/react": "2.8.5",
     "@mdx-js/react": "3.1.1",
     "@mdx-js/rollup": "3.1.1",
     "@tailwindcss/typography": "^0.5.19",
     "framer-motion": "12.23.24",
-    "mermaid": "11.17.2",
     "prism-react-renderer": "2.4.1",
     "react": "19.2.0",
     "react-dom": "19.2.0",
@@ -30,7 +27,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",
-    "@fozy-labs/statechart-converter": "0.4.0",
     "@tailwindcss/vite": "4.1.17",
     "@types/react": "19.2.4",
     "@types/react-dom": "19.2.3",

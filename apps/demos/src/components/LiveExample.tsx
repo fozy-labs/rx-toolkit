@@ -1,7 +1,7 @@
 import React from 'react';
 import { LiveEditor, LiveError, LivePreview, LiveProvider } from 'react-live';
 import { themes } from 'prism-react-renderer';
-import { and, assign, cancel, Computed, createApi, CURRENT_SNAPSHOT_VERSION, DefaultOptions, Effect, LocalSignal, LocalState, log, not, or, raise, Signal, SKIP, State, stateIn, statelyInspector, unstable_createMachine as createMachine, unstable_FormSignal as FormSignal, unstable_KeyedSignal, unstable_MachineSignal as MachineSignal, unstable_ProxySignal as ProxySignal } from '@fozy-labs/rx-toolkit';
+import { Computed, createApi, CURRENT_SNAPSHOT_VERSION, Effect, LocalSignal, LocalState, Signal, SKIP, State, unstable_FormSignal as FormSignal, unstable_KeyedSignal, unstable_ProxySignal as ProxySignal } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin, unstable_formsReactPlugin, useCommand, useResource, useSignal } from '@fozy-labs/rx-toolkit/react';
 import {
     Button,
@@ -57,10 +57,7 @@ export function LiveExample({
     const [code, setCode] = React.useState(initialCode);
 
     const defaultScope = {
-        and,
-        assign,
         Button,
-        cancel,
         Card,
         CardBody,
         CardFooter,
@@ -70,10 +67,8 @@ export function LiveExample({
         cn,
         Computed,
         createApi,
-        createMachine,
         CURRENT_SNAPSHOT_VERSION,
         debounceTime,
-        DefaultOptions,
         Divider,
         Effect,
         fetches,
@@ -81,12 +76,7 @@ export function LiveExample({
         Input,
         LocalSignal,
         LocalState,
-        log,
-        MachineSignal,
         map,
-        not,
-        or,
-        raise,
         React,
         reactHooksPlugin,
         scan,
@@ -98,8 +88,6 @@ export function LiveExample({
         Spinner,
         startWith,
         State,
-        stateIn,
-        statelyInspector,
         Subject,
         Switch,
         Tab,

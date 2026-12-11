@@ -2,11 +2,11 @@
 
 ## Project
 
-`@fozy-labs/rx-toolkit` — a framework-agnostic (with react first class support) reactive state-management library: signals, a query cache, statecharts and forms.
+`@fozy-labs/rx-toolkit` — a framework-agnostic (with react first class support) reactive state-management library: signals, a query cache and forms.
 
 - TypeScript-first, ESM-only; published to npm from `dist/`.
 - Peer deps: `rxjs`, `react`. Runtime dep: `immer`.
-- Schemas: any Standard Schema; `zod` and `xstate` are devDependencies for tests only, not shipped.
+- Schemas: any Standard Schema; `zod` is a devDependency for tests only, not shipped.
 - Vitest with `jsdom`.
 
 ## Commands
@@ -25,7 +25,6 @@ pnpm run demos                   # demos vite server
 - `src/index.ts`, `src/react.ts` — public entries: framework-agnostic root and `./react`.
 - `src/signals/` — reactive primitives.
 - `src/query/` — cache manager.
-- `src/statechart/` — statecharts on signals.
 - `src/form/` — forms on signals and query.
 - `src/common/` — shared utils, devtools, global default options, common helpers.
 - `src/__tests__/` — integrations tests and shared tests utils.

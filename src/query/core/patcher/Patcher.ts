@@ -1,8 +1,11 @@
-import { applyPatches, enablePatches, produceWithPatches, type Patch } from "immer";
+import { applyPatches, enableMapSet, enablePatches, produceWithPatches, type Patch } from "immer";
 
 import type { TPatchEntry, TPatchState } from "@/query/types";
 
+// Global, additive Immer switches shared with the application's own Immer.
+// Without MapSet, Immer throws on any Map / Set it meets in query data.
 enablePatches();
+enableMapSet();
 
 // ==================== Result Type ====================
 

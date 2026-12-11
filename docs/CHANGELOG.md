@@ -4,7 +4,11 @@
 ## [Unreleased]
 
 ### Removed
+- **Breaking:** удалён модуль statechart (`unstable_MachineSignal`, `unstable_createMachine` и др).
 - **Breaking:** удалён глобальный обработчик `DefaultOptions.onQueryError`.
+
+### Added
+- Поддержка `Map` и `Set` в оптимистичных обновлениях Query. См. [docs/query/concepts/patching](./query/concepts/patching.md).
 
 ## [0.13.1] - 2026-10-04
 
@@ -156,7 +160,7 @@ Breaking-релиз: новый словарь и форма состояния 
 - **`api.unstable_createProjectionResource` (experimental)** — обёртка над ресурсом для загрузки коллекций по списку id с кэшем на уровне отдельных элементов, для дедупликации и бесконечной загрузки. См. [docs/query/usage/projection-resource](./query/usage/projection-resource.md).
 - **`snapshotable`** — опция ресурса для исключения его из снапшота.
 - **`composeHooks`** — утилита для композиции нескольких lifecycle-хуков (`onQueryStarted` / `onCacheEntryAdded`) в один. См. [docs/query/usage/lifecycle](./query/usage/lifecycle.md#композиция-хуков).
-- **`unstable_MachineSignal` (experimental)** — стейт-машина на собственном рантайме поверх сигналов, без внешних зависимостей. См. [docs/statechart](./statechart/README.md).
+- **`unstable_MachineSignal` (experimental)** — стейт-машина на собственном рантайме поверх сигналов, без внешних зависимостей. См. [docs/statechart](https://github.com/fozy-labs/rx-toolkit/blob/v0.12.0/docs/statechart/README.md).
 
 ### Fixed
 - Исправлены относительные импорты в `dist` приводившие к ошибке "ERR_UNSUPPORTED_DIR_IMPORT" в Nodejs.

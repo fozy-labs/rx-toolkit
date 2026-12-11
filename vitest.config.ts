@@ -15,7 +15,7 @@ export default mergeConfig(
             setupFiles: ["src/__tests__/setup.ts"],
             include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
             coverage: {
-                include: ["src/common/**", "src/signals/**", "src/query/**", "src/statechart/**"],
+                include: ["src/common/**", "src/signals/**", "src/query/**"],
             },
         },
     }),
