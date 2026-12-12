@@ -29,7 +29,10 @@ export type TErrorContext = {
           source: "query";
           /**
            * Re-run this failed query, keeping its error visible while the retry is
-           * pending. Call from an event handler, not during mapping or render.
+           * pending. Holds the entry until a result is stored or the run is
+           * aborted. After a result, eviction is deferred for 5 s so a
+           * deferred Error Boundary reset can read it. Call from an event
+           * handler, not during mapping or render.
            * Does nothing once this failure is no longer current, invalidated, or
            * its cache entry has been removed. For a projection that surfaces an
            * already-mapped error, this retries the original query.

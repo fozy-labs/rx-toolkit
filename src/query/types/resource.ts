@@ -270,8 +270,8 @@ export interface IResourceClutch<TArgs, TData, TError = unknown> {
      * query failed with nothing to show (`status === "error"`). With
      * `waitForDone` — once no query is in flight. Never rejects. Used by the
      * Suspense hook to wake React after a suspended render. Holds the entry
-     * while waiting. When data or a failure ends the wait, eviction is
-     * deferred for 5 s so the render it wakes still finds the entry.
+     * while waiting. Resolving with data or a failure defers eviction for
+     * 5 s, even if the state was already renderable at the time of the call.
      */
     whenSettled(options?: TClutchWhenSettledOptions): Promise<void>;
     get args(): TArgs | null;

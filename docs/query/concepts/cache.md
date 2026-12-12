@@ -29,6 +29,7 @@ stateDiagram-v2
 | `entry.obs.subscribe(…)`, `entry.hold()`                                                           | да            |
 | `ensure` / `prefetch` / `fetch` (`whenLoaded` / `whenFetched`)                                     | да, пока ждут |
 | `clutch.whenSettled()`                                                                             | да, пока ждёт; затем действует [отсрочка удаления](../api/resource-clutch.md#whensettled) |
+| [`ctx.retry` из `mapError`](../api/README.md#гарантии)                                              | да, до первого результата или отмены |
 | `Command.execute`, `retry()` записи команды                                                        | да, до завершения запуска |
 | подписанное сцепление — предыдущую запись, пока показывает её как SWR-фолбэк (`dataSource: "previous"`) | да            |
 | `entry.peek()`, `entry.state$.peek()`, `resource.getState(args)`, `clutch.state$.peek()`           | нет           |

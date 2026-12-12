@@ -249,7 +249,7 @@ describe("useSuspenseResources", () => {
     it.each(["retry", "invalidate"] as const)(
         "resets after %s of just the failed slot, outside render",
         async (action) => {
-            vi.useFakeTimers();
+            vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
             vi.spyOn(console, "error").mockImplementation(() => {});
             const args = { id: 1 };
             const api = createApi({
@@ -289,9 +289,13 @@ describe("useSuspenseResources", () => {
                             "button",
                             {
                                 onClick: () => {
-                                    if (action === "retry") (error as { retry: () => void }).retry();
-                                    else stats.invalidate(args);
-                                    setKey(key + 1);
+                                    if (action === "retry") {
+                                        (error as { retry: () => void }).retry();
+                                        React.startTransition(() => setKey(key + 1));
+                                    } else {
+                                        stats.invalidate(args);
+                                        setKey(key + 1);
+                                    }
                                 },
                             },
                             "Reset",
@@ -301,12 +305,22 @@ describe("useSuspenseResources", () => {
             }
             render(h(App));
             await flush(() => calls[0].reject(new Error("down")));
-            await vi.advanceTimersByTimeAsync(1000);
-            expect(stats.getEntry(args)?.isMelting).toBe(true);
+            await vi.advanceTimersByTimeAsync(4999);
+            const failedEntry = stats.getEntry(args);
+            expect(failedEntry?.isMelting).toBe(true);
 
-            await flush(() => fireEvent.click(screen.getByRole("button", { name: "Reset" })));
+            if (action === "retry") {
+                await outsideAct(async () => {
+                    screen.getByRole("button", { name: "Reset" }).click();
+                    vi.advanceTimersByTime(1);
+                    await vi.waitFor(() => expect(screen.getByTestId("fallback")).toBeTruthy());
+                });
+            } else {
+                await flush(() => fireEvent.click(screen.getByRole("button", { name: "Reset" })));
+            }
             expect(screen.getByTestId("fallback")).toBeTruthy();
             expect(ranInRender).toEqual([false, false]);
+            expect(stats.getEntry(args) === failedEntry).toBe(true);
             await flush(() => calls[1].resolve({ posts: 7 }));
             expect(screen.getByTestId("card").textContent).toBe("Ada:7");
             expect(userFn).toHaveBeenCalledTimes(1);

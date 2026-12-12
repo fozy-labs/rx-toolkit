@@ -247,16 +247,13 @@ export class ResourcesStore {
      * One subscription to {@link state$} holds every slot's entry until the
      * whole set settles — a wait per clutch would release a fast slot's
      * entry long before the slowest one settles, and a short `retentionTime`
-     * would evict it. Once the wait settles, entries with data or a failure
-     * get the same eviction grace period as a single clutch.
+     * would evict it. On resolution, including when already renderable,
+     * entries with data or a failure get the same eviction grace period as
+     * a single clutch.
      */
     whenSettled(): Promise<void> {
         if (this._whenSettled !== null) return this._whenSettled;
-        if (isRenderable(this.state$.peek())) return Promise.resolve();
 
-        const settle = (): void => {
-            this._whenSettled = null;
-        };
         const keep = (states: readonly TAnyState[]): void => {
             states.forEach((state, index) => {
                 const clutch = this._slots[index].clutch;
@@ -265,7 +262,15 @@ export class ResourcesStore {
                 }
             });
         };
+        const states = this.state$.peek();
+        if (isRenderable(states)) {
+            keep(states);
+            return Promise.resolve();
+        }
 
+        const settle = (): void => {
+            this._whenSettled = null;
+        };
         const promise = firstValueFrom(this.state$.obs.pipe(first(isRenderable), tap(keep))).then(settle, settle);
         this._whenSettled = promise;
         return promise;

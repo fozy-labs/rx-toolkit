@@ -1,3 +1,4 @@
+import { Subject, throwError, type Observable } from "rxjs";
 import { assertType, describe, expect, it, vi } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
@@ -236,6 +237,47 @@ describe("mapError — context", () => {
 });
 
 describe("mapError — query retry", () => {
+    it.each(["data", "failure", "cancellation"] as const)(
+        "releases the retry hold after %s without a remount",
+        async (outcome) => {
+            vi.useFakeTimers();
+            try {
+                const api = createApi({
+                    mapError: (cause, ctx) => (ctx.source === "query" ? { cause, retry: ctx.retry } : null),
+                });
+                const stream = new Subject<string>();
+                const queryFn = vi
+                    .fn<() => Observable<string>>(() => stream)
+                    .mockImplementationOnce(() => throwError(() => new Error("down")));
+                const resource = api.createResource<number, string>({ queryFn, retentionTime: 0 });
+
+                await expect(resource.ensure(1)).rejects.toHaveProperty("cause.message", "down");
+                const entry = resource.getEntry(1);
+                expect(entry?.isMelting).toBe(true);
+                resource.getState(1).error!.retry();
+                await vi.advanceTimersByTimeAsync(6000);
+                expect(resource.getEntry(1) === entry).toBe(true);
+                expect(stream.observed).toBe(true);
+
+                if (outcome === "cancellation") {
+                    resource.invalidate(1);
+                } else {
+                    if (outcome === "data") stream.next("recovered");
+                    else stream.error(new Error("still down"));
+                    await vi.advanceTimersByTimeAsync(4999);
+                }
+
+                expect(resource.getEntry(1)?.isMelting).toBe(true);
+                await vi.advanceTimersByTimeAsync(1);
+                expect(resource.getEntry(1)).toBeNull();
+                expect(stream.observed).toBe(false);
+                expect(queryFn).toHaveBeenCalledTimes(2);
+            } finally {
+                vi.useRealTimers();
+            }
+        },
+    );
+
     it("only retries the current failure, even if a later failure maps to the same value", async () => {
         const retries: (() => void)[] = [];
         const api = createApi({

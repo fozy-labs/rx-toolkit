@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
+import { throwError, type Observable } from "rxjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { outsideAct, sleep, Slow, withSlowSiblings } from "@/__tests__/helpers/concurrent-react";
@@ -16,6 +17,8 @@ import { useSignal } from "@/react";
 import { Signal } from "@/signals";
 
 import { flushMicrotasks } from "../../__tests__/helpers/async-helpers";
+
+import { useSuspenseResources } from "./useSuspenseResources";
 
 // ==================== Helpers ====================
 
@@ -442,6 +445,57 @@ describe("useSuspenseResource — a short retentionTime", () => {
 // ==================== A retained failure across an Error Boundary reset ====================
 
 describe("useSuspenseResource — a retained failure across an Error Boundary reset", () => {
+    it.each(["useSuspenseResource", "useSuspenseResources"])(
+        "%s replays a synchronous prefetch failure that settled before the wait subscribed",
+        async (hook) => {
+            vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+            vi.spyOn(console, "error").mockImplementation(() => {});
+            const args = { id: 1 };
+            const failure = new Error("prefetch failed");
+            const queryFn = vi
+                .fn<() => Promise<TUser> | Observable<TUser>>(() => Promise.resolve({ id: 1, name: "Ada" }))
+                .mockImplementationOnce(() => throwError(() => failure));
+            const api = createApi({ plugins: [reactHooksPlugin()] });
+            const resource = api.createResource<TArgs, TUser>({ queryFn, retentionTime: 0 });
+            const useQuery =
+                hook === "useSuspenseResource"
+                    ? () => resource.useSuspenseResource(args)
+                    : () => useSuspenseResources([resource.bind(args)]);
+            let queuedPrefetch = false;
+            function View() {
+                if (!queuedPrefetch) {
+                    queuedPrefetch = true;
+                    queueMicrotask(() => void resource.prefetch(args));
+                }
+                useQuery();
+                return null;
+            }
+            const fallback = vi.fn((_error: unknown) =>
+                withSlowSiblings(h("span", { "data-testid": "boundary" }, "boom"), 0),
+            );
+
+            render(
+                h(ErrorBoundary, { fallback }, h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View))),
+            );
+            expect(screen.getByTestId("fallback")).toBeTruthy();
+            expect(queryFn).not.toHaveBeenCalled();
+
+            await outsideAct(async () => {
+                await flushMicrotasks();
+                expect(resource.getEntry(args)?.peek().error).toBe(failure);
+                // Let zero-retention eviction run before React gets a turn to replay.
+                vi.advanceTimersByTime(1);
+                await vi.waitFor(() =>
+                    expect(screen.queryByTestId("boundary") || queryFn.mock.calls.length > 1).toBeTruthy(),
+                );
+            });
+
+            expect(queryFn).toHaveBeenCalledTimes(1);
+            expect(fallback.mock.calls.length).toBeGreaterThanOrEqual(2);
+            for (const [error] of fallback.mock.calls) expect(error).toBe(failure);
+        },
+    );
+
     it("does not re-query at zero retention during error recovery with a yielding fallback", async () => {
         const { resource, calls } = createControlled({ retentionTime: 0 });
         const failure = new Error("boom");
@@ -511,18 +565,20 @@ describe("useSuspenseResource — a retained failure across an Error Boundary re
         }
     }
 
-    it.each(["success", "failure"] as const)("retries from the fallback before reset: %s", async (outcome) => {
-        vi.useFakeTimers();
+    it.each(["success", "failure"] as const)("deferred reset keeps the retry: %s", async (outcome) => {
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
         vi.spyOn(console, "error").mockImplementation(() => {});
         const args = { id: 1 };
         const calls: Deferred<TUser>[] = [];
+        const signals: AbortSignal[] = [];
         const api = createApi({
             plugins: [reactHooksPlugin()],
             mapError: (error, ctx) => (ctx.source === "query" ? new RetryableError(error, ctx.retry) : error),
         });
         const resource = api.createResource<TArgs, TUser>({
             retentionTime: 0,
-            queryFn: () => {
+            queryFn: (_args, signal) => {
+                signals.push(signal);
                 const call = defer<TUser>();
                 calls.push(call);
                 return call.promise;
@@ -545,7 +601,7 @@ describe("useSuspenseResource — a retained failure across an Error Boundary re
                                   {
                                       onClick: () => {
                                           error.retry();
-                                          setKey(key + 1);
+                                          React.startTransition(() => setKey(key + 1));
                                       },
                                   },
                                   error.message,
@@ -558,14 +614,19 @@ describe("useSuspenseResource — a retained failure across an Error Boundary re
         render(h(App));
         await settleCall(calls, 0, new Error("first failure"));
         const firstError = resource.getState(args).error;
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(resource.getEntry(args)?.isMelting).toBe(true);
-        await act(async () => {
-            fireEvent.click(screen.getByRole("button", { name: "first failure" }));
+        const failedEntry = resource.getEntry(args);
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(failedEntry?.isMelting).toBe(true);
+        await outsideAct(async () => {
+            screen.getByRole("button", { name: "first failure" }).click();
+            // Advance past the failure's eviction deadline before the transition renders.
+            vi.advanceTimersByTime(1);
+            await vi.waitFor(() => expect(screen.getByTestId("fallback")).toBeTruthy());
         });
-        expect(screen.getByTestId("fallback")).toBeTruthy();
-        expect(resource.getEntry(args)!.peek()).toMatchObject({ status: "pending", error: firstError });
         expect(calls).toHaveLength(2);
+        expect(signals[1].aborted).toBe(false);
+        expect(resource.getEntry(args) === failedEntry).toBe(true);
+        expect(failedEntry!.peek()).toMatchObject({ status: "pending", error: firstError });
 
         if (outcome === "success") {
             await settleCall(calls, 1, { id: 1, name: "Ada" });

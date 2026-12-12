@@ -68,14 +68,6 @@ function isRenderable(state: TResourceClutchState<unknown, unknown, unknown>): b
     return state.hasData || state.status === "error";
 }
 
-/**
- * Eviction grace period after a settle wakes React. Its fallback throttle is
- * about 300 ms, and concurrent rendering and error recovery can yield. A
- * successful render holds the entry at commit; a throwing or discarded render
- * might never hold it, so the grace period is bounded.
- */
-const SETTLED_KEEP_MS = 5_000;
-
 /** The `waitForDone` rule: no query is in flight — `idle`, `success` or `error`. */
 function isDone(state: TResourceClutchState<unknown, unknown, unknown>): boolean {
     return !state.isPending;
@@ -298,7 +290,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
      * holding it. Shared by {@link whenSettled} and `useSuspenseResources`.
      */
     _keepSettled = (): void => {
-        this._tracking$.peek()?.current$.peek()?._keepFor(SETTLED_KEEP_MS);
+        this._tracking$.peek()?.current$.peek()?._keepSettled();
     };
 
     /**
@@ -316,9 +308,8 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
      * and cleared on settle so a later argument change can suspend again. Each
      * mode has its own instance.
      *
-     * The wait holds the entry. When it resolves with data or a failure,
-     * eviction is deferred for 5 s so the render it wakes can read the same
-     * entry even with a short `retentionTime`.
+     * The wait holds the entry while pending. Resolving with data or a
+     * failure defers eviction for 5 s, including when already renderable.
      */
     whenSettled(options?: TClutchWhenSettledOptions): Promise<void> {
         const mode = options?.waitForDone ? "done" : "renderable";
@@ -329,7 +320,12 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
             return cached;
         }
 
-        if (isReady(this.state$.peek())) {
+        const keep = (state: TResourceClutchState<unknown, unknown, unknown>): void => {
+            if (isRenderable(state)) this._keepSettled();
+        };
+        const state = this.state$.peek();
+        if (isReady(state)) {
+            keep(state);
             return Promise.resolve();
         }
 
@@ -339,9 +335,6 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
         // renders throw the same promise.
         const settle = (): void => {
             this._whenSettled[mode] = null;
-        };
-        const keep = (state: TResourceClutchState<unknown, unknown, unknown>): void => {
-            if (isRenderable(state)) this._keepSettled();
         };
         const promise = firstValueFrom(this.state$.obs.pipe(first(isReady), tap(keep))).then(settle, settle);
 

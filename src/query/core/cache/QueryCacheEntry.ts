@@ -24,6 +24,12 @@ import { CacheEntry } from "./CacheEntry";
 // ==================== QueryCacheEntry ====================
 
 /**
+ * Give React time to replay and commit after a settle. A throwing or
+ * discarded render might never take a hold, so the grace period is bounded.
+ */
+const SETTLED_KEEP_MS = 5_000;
+
+/**
  * Lets a run revalidate in place instead of being restarted — for a queryFn
  * whose open stream brings fresh data on its own (the projection resource).
  * When set, `invalidate()` never aborts or joins the run in flight: the mark
@@ -374,18 +380,7 @@ export class QueryCacheEntry<TArgs, TData>
      * in-flight state a non-null `error` is what marks the run as a retry.
      */
     retry(): void {
-        const machine = this._machine;
-
-        if (machine.status !== "error" && machine.status !== "invalidate-error") {
-            console.warn(`[QueryCacheEntry] retry() called in invalid state: ${machine.status}`);
-            return;
-        }
-
-        this._setMachine(machine.retry(), "retry");
-        // The run that starts here settles fresh: it clears any pending mark.
-        // A retry of a failed revalidation still answers that invalidation,
-        // under the same policy.
-        this._execute(this._runPolicy);
+        this._retry();
     }
 
     /** Create an optimistic patch. Returns null if state has no data. */
@@ -569,6 +564,11 @@ export class QueryCacheEntry<TArgs, TData>
     }
 
     // ==================== Internal ====================
+
+    /** @internal Defer eviction long enough for a render to observe the outcome. */
+    _keepSettled(): void {
+        this._keepFor(SETTLED_KEEP_MS);
+    }
 
     /**
      * @internal The transition algebra over the entry's current state.
@@ -843,6 +843,20 @@ export class QueryCacheEntry<TArgs, TData>
         };
     }
 
+    private _retry(keepForRender = false): void {
+        const machine = this._machine;
+
+        if (machine.status !== "error" && machine.status !== "invalidate-error") {
+            console.warn(`[QueryCacheEntry] retry() called in invalid state: ${machine.status}`);
+            return;
+        }
+
+        this._setMachine(machine.retry(), "retry");
+        // The new run clears any pending mark. A retry of a failed
+        // revalidation still answers that invalidation under the same policy.
+        this._execute(this._runPolicy, keepForRender);
+    }
+
     /**
      * The single normalization boundary shared by the promise and stream
      * failure paths: a raw rejection becomes the api's TError exactly here. An
@@ -858,7 +872,7 @@ export class QueryCacheEntry<TArgs, TData>
         }
 
         const retry = (): void => {
-            if (this._retryFailure === retry && !this._isInvalidated && !this.isCompleted) this.retry();
+            if (this._retryFailure === retry && !this._isInvalidated && !this.isCompleted) this._retry(true);
         };
         const mappedError = this._mapError(error, { ...this._errorMetadata, source: "query", retry });
         // Arm only after mapping, immediately before publishing the failed state.
@@ -894,8 +908,10 @@ export class QueryCacheEntry<TArgs, TData>
      * @param invalidationPolicy - The in-flight policy of the invalidation the
      *   run answers (see {@link _invalidationRunPolicy}); `null` — the
      *   default — for a cold load.
+     * @param keepForRender - Hold an explicit `mapError` retry through its first
+     *   outcome, then defer eviction so a boundary reset can observe it.
      */
-    _execute(invalidationPolicy: TInFlightPolicy | null = null): void {
+    _execute(invalidationPolicy: TInFlightPolicy | null = null, keepForRender = false): void {
         // Abort any in-flight request (also tears down a previous run's stream
         // subscription via its abort listener).
         this._abortRun();
@@ -928,6 +944,19 @@ export class QueryCacheEntry<TArgs, TData>
 
         const controller = new AbortController();
         this._runController = controller;
+        if (keepForRender) {
+            // Observe before invoking queryFn: a stream can settle synchronously.
+            // This wait also releases on abort, and an open stream stops holding
+            // after its first result is stored.
+            void this._awaitState(
+                (state) => {
+                    const outcome = this._settleQueryOutcome(state);
+                    if (outcome) this._keepSettled();
+                    return outcome;
+                },
+                { keepalive: true, signal: controller.signal },
+            ).catch(() => {});
+        }
         this._notifyActivity();
 
         const coldLoad = this._coldLoad;

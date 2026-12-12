@@ -1018,6 +1018,23 @@ describe("ResourceClutch.whenSettled", () => {
             await vi.advanceTimersByTimeAsync(1);
             expect(resource.getEntry(1)).toBeNull();
         });
+
+        it("waitForDone also keeps data that was already available when called", async () => {
+            const resource = new Resource<number, string>({
+                retentionTime: 0,
+                serializeArgs: stableStringify as (args: number) => string,
+                queryFn: async (n) => `d-${n}`,
+            });
+            await resource.ensure(1);
+            const clutch = resource.createClutch();
+            clutch.switch(1);
+            await clutch.whenSettled({ waitForDone: true });
+
+            await vi.advanceTimersByTimeAsync(4999);
+            expect(resource.getEntry(1)?.isMelting).toBe(true);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(resource.getEntry(1)).toBeNull();
+        });
     });
 
     it("does not resolve on a retry with nothing to show (row 10)", async () => {
