@@ -1,12 +1,19 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { outsideAct, sleep } from "@/__tests__/helpers/concurrent-react";
+import { outsideAct, sleep, withSlowSiblings } from "@/__tests__/helpers/concurrent-react";
+import {
+    COMMIT_TIMEOUT,
+    createRenderStream,
+    disableActEnvironment,
+    expectNoMoreRenders,
+} from "@/__tests__/helpers/render-stream";
 import { createApi } from "@/query/api/createApi";
 import { SKIP } from "@/query/constants";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
-import { useResource, useSuspenseResource } from "@/react";
+import type { TResourceOptions } from "@/query/types";
+import { useSuspenseResource } from "@/react";
 
 import { flushMicrotasks } from "../../__tests__/helpers/async-helpers";
 
@@ -35,7 +42,10 @@ const h = React.createElement;
 type TUser = { id: number; name: string };
 type TStats = { posts: number };
 
-function controlled<TData>(api: ReturnType<typeof createApi>) {
+function controlled<TData>(
+    api: ReturnType<typeof createApi>,
+    retentionTime?: TResourceOptions<{ id: number }, TData>["retentionTime"],
+) {
     const calls: { id: number; deferred: Deferred<TData> }[] = [];
     const resource = api.createResource<{ id: number }, TData>({
         queryFn: ({ id }) => {
@@ -43,6 +53,7 @@ function controlled<TData>(api: ReturnType<typeof createApi>) {
             calls.push({ id, deferred });
             return deferred.promise;
         },
+        retentionTime,
     });
     const last = (id: number) => [...calls].reverse().find((call) => call.id === id)!.deferred;
     return { resource, calls, last };
@@ -64,7 +75,7 @@ async function flush(fn?: () => void): Promise<void> {
 }
 
 class ErrorBoundary extends React.Component<
-    { fallback: React.ReactNode; children?: React.ReactNode },
+    { fallback: React.ReactNode | ((error: unknown) => React.ReactNode); children?: React.ReactNode },
     { error: unknown }
 > {
     state: { error: unknown } = { error: null };
@@ -74,19 +85,26 @@ class ErrorBoundary extends React.Component<
     }
 
     render() {
-        return this.state.error != null ? this.props.fallback : this.props.children;
+        const { fallback, children } = this.props;
+        const { error } = this.state;
+        if (error == null) return children;
+        return typeof fallback === "function" ? fallback(error) : fallback;
     }
 }
 
-function shell(children: React.ReactNode) {
+function shell(
+    children: React.ReactNode,
+    fallback: React.ComponentProps<typeof ErrorBoundary>["fallback"] = h("span", { "data-testid": "boundary" }, "boom"),
+) {
     return h(
         ErrorBoundary,
-        { fallback: h("span", { "data-testid": "boundary" }, "boom") },
+        { fallback },
         h(React.Suspense, { fallback: h("span", { "data-testid": "fallback" }, "loading") }, children),
     );
 }
 
 afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
 });
 
@@ -192,42 +210,97 @@ describe("useSuspenseResources", () => {
         expect(thrown[0]).toBe(failure);
     });
 
-    it("the remount after the boundary re-queries the failed slot, not the settled one", async () => {
+    it("does not re-query at zero retention during error recovery with a yielding fallback", async () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         const api = createApi({ plugins: [reactHooksPlugin()] });
-        let fail = true;
-        const userFn = vi.fn(async ({ id }: { id: number }) => ({ id, name: "Ada" }));
-        const statsFn = vi.fn(async () => {
-            await sleep(5);
-            if (fail) throw new Error("down");
-            return { posts: 7 };
-        });
-        const user = api.createResource<{ id: number }, TUser>({ queryFn: userFn });
-        const stats = api.createResource<{ id: number }, TStats>({ queryFn: statsFn });
+        const users = controlled<TUser>(api, 0);
+        const stats = controlled<TStats>(api, 0);
+        const failure = new Error("down");
         function Card() {
-            const { data } = useSuspenseResources({ user: user.bind({ id: 1 }), stats: stats.bind({ id: 1 }) });
-            return h("span", { "data-testid": "card" }, `${data.user.name}:${data.stats.posts}`);
-        }
-        // Keeps the user entry held across the boundary's reset.
-        function Keep() {
-            useResource(user, { id: 1 });
+            useSuspenseResources({ user: users.resource.bind({ id: 1 }), stats: stats.resource.bind({ id: 1 }) });
             return null;
         }
-        const tree = (attempt: number) => h(React.Fragment, null, h(Keep), h("div", { key: attempt }, shell(h(Card))));
+        const actEnv = disableActEnvironment();
+        try {
+            const stream = createRenderStream({ snapshotDOM: true });
+            const fallback = vi.fn((_error: unknown) =>
+                withSlowSiblings(h("span", { "data-testid": "boundary" }, "boom"), 0),
+            );
+            await stream.render(shell(h(Card), fallback));
+            const initial = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
+            expect(initial.withinDOM().queryByTestId("fallback")).not.toBeNull();
+            await sleep(0);
+            users.last(1).resolve({ id: 1, name: "Ada" });
+            stats.last(1).reject(failure);
 
-        await outsideAct(async () => {
-            const view = render(tree(0));
-            await sleep(800);
-            expect(screen.getByTestId("boundary")).toBeTruthy();
+            const caught = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
+            expect(stats.calls).toHaveLength(1);
+            expect(caught.withinDOM().queryByTestId("boundary")).not.toBeNull();
+            expect(fallback.mock.calls.length).toBeGreaterThanOrEqual(2);
+            for (const [error] of fallback.mock.calls) expect(error).toBe(failure);
+            await expectNoMoreRenders(stream);
+            expect(users.calls).toHaveLength(1);
+            expect(stats.calls).toHaveLength(1);
+        } finally {
+            actEnv.cleanup();
+        }
+    });
 
-            fail = false;
-            view.rerender(tree(1));
-            await sleep(800);
+    it("re-queries just the failed slot after onReset invalidates it, outside render", async () => {
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const args = { id: 1 };
+        const api = createApi({ plugins: [reactHooksPlugin()] });
+        const userFn = vi.fn(async () => ({ id: 1, name: "Ada" }));
+        const calls: Deferred<TStats>[] = [];
+        const ranInRender: boolean[] = [];
+        let rendering = false;
+        const user = api.createResource<typeof args, TUser>({ queryFn: userFn });
+        const stats = api.createResource<typeof args, TStats>({
+            retentionTime: 0,
+            queryFn: () => {
+                ranInRender.push(rendering);
+                const call = defer<TStats>();
+                calls.push(call);
+                return call.promise;
+            },
         });
+        function Card() {
+            rendering = true;
+            try {
+                const { data } = useSuspenseResources({ user: user.bind(args), stats: stats.bind(args) });
+                return h("span", { "data-testid": "card" }, `${data.user.name}:${data.stats.posts}`);
+            } finally {
+                rendering = false;
+            }
+        }
+        function App() {
+            const [key, setKey] = React.useState(0);
+            const reset = () => {
+                stats.invalidate(args);
+                setKey(key + 1);
+            };
+            return h(
+                React.Fragment,
+                { key },
+                shell(h(Card), () => h("button", { onClick: reset }, "Reset")),
+            );
+        }
+        render(h(App));
+        await flush(() => calls[0].reject(new Error("down")));
+        // Still inside the failure's eviction grace period at zero retention.
+        await vi.advanceTimersByTimeAsync(4999);
+        const failedEntry = stats.getEntry(args);
+        expect(failedEntry?.isMelting).toBe(true);
 
+        await flush(() => fireEvent.click(screen.getByRole("button", { name: "Reset" })));
+        expect(screen.getByTestId("fallback")).toBeTruthy();
+        expect(ranInRender).toEqual([false, false]);
+        expect(stats.getEntry(args) === failedEntry).toBe(true);
+        await flush(() => calls[1].resolve({ posts: 7 }));
         expect(screen.getByTestId("card").textContent).toBe("Ada:7");
         expect(userFn).toHaveBeenCalledTimes(1);
-        expect(statsFn).toHaveBeenCalledTimes(2);
+        expect(calls).toHaveLength(2);
     });
 
     it("does not re-suspend on a background invalidation", async () => {

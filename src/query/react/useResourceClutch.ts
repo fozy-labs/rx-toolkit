@@ -62,7 +62,7 @@ export function useResourceClutch<TArgs, TData, TError>(
 
     useIsomorphicLayoutEffect(() => {
         committedRef.current = { resource, clutch };
-        // Idempotent: a no-op for a clutch already started during render.
+        // Idempotent: a no-op for a clutch already started by a Suspense wait.
         clutch.start();
     }, [resource, clutch]);
 

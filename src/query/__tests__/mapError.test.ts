@@ -229,8 +229,27 @@ describe("mapError — context", () => {
         expect(mapError).toHaveBeenCalledTimes(1);
         const ctx = mapError.mock.calls[0]![1];
         expect(ctx.source).toBe("command");
+        expect(ctx).not.toHaveProperty("retry");
         expect(ctx.args).toBe("payload");
         expect(ctx.key).toBe("saveUser");
+    });
+
+    it("exposes a query retry that is not implemented yet: it throws and leaves the entry as is", async () => {
+        const mapError = vi.fn((error: unknown, _ctx: TErrorContext) => error);
+        const api = createApi({ mapError });
+        const queryFn = vi.fn(async () => {
+            throw new Error("x");
+        });
+        const resource = api.createResource<number, string>({ queryFn, retentionTime: false });
+
+        resource.getEntry(1, true);
+        await flushMicrotasks();
+
+        const ctx = mapError.mock.calls[0]![1];
+        if (ctx.source !== "query") throw new Error("expected a query context");
+        expect(() => ctx.retry()).toThrow("not implemented");
+        expect(resource.getEntry(1)!.peek().status).toBe("error");
+        expect(queryFn).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -481,6 +500,20 @@ describe("mapError — command entry removal", () => {
 // ==================== Type-level ====================
 
 describe("mapError — type-level", () => {
+    it("narrows retry to query contexts", () => {
+        createApi({
+            mapError: (error, ctx) => {
+                if (ctx.source === "query") {
+                    assertType<() => void>(ctx.retry);
+                } else {
+                    // @ts-expect-error A command is re-executed, not retried.
+                    void ctx.retry;
+                }
+                return error;
+            },
+        });
+    });
+
     it("infers TError from the mapper's return type onto resource state", () => {
         const api = createApi({ mapError: toNetError });
         const resource = api.createResource({

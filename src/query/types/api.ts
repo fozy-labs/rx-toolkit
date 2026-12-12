@@ -17,18 +17,27 @@ import type { TApiSnapshot } from "./snapshot";
 /**
  * Provenance passed to {@link TMapError} alongside the raw error. Lets a single
  * api-level mapper branch on where the failure originated without wrapping the
- * error itself.
+ * error itself. Discriminated by `source`.
  */
-export interface TErrorContext {
-    /** Which operation surfaced the error. */
-    source: "query" | "command";
+export type TErrorContext = {
     /** The arguments the failing operation ran with (typed `unknown` — one api-level mapper serves resources/commands with differing arg types). */
     args: unknown;
     /** Serialized cache-entry key of the failing operation. */
     entryKey: string;
     /** Resource/command key, when one is configured. */
     key?: string;
-}
+} & (
+    | {
+          source: "query";
+          /**
+           * Reserved for re-running this failed query. **Not implemented yet:**
+           * calling it throws. To re-query after an Error Boundary reset, call
+           * `resource.invalidate(args)` before resetting the boundary.
+           */
+          retry: () => void;
+      }
+    | { source: "command" }
+);
 
 /**
  * Normalizes every raw error surfaced by a query/command into the api's error

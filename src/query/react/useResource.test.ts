@@ -249,7 +249,8 @@ describe("useResource", () => {
         c.rerender({ id: 2 });
         await settle();
         const entry = resource.getEntry({ id: 1 })!;
-        expect(entry.isMelting).toBe(true);
+        // The query can settle before the timer releases the first mount's temporary hold.
+        await vi.waitFor(() => expect(entry.isMelting).toBe(true));
 
         resource.invalidate({ id: 1 });
         expect(call).toBe(2);

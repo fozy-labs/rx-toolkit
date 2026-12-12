@@ -11,6 +11,13 @@
 ### Added
 - Поддержка `Map` и `Set` в оптимистичных обновлениях Query. См. [docs/query/concepts/patching](./query/concepts/patching.md).
 
+### Changed
+- **Breaking:** сброс `ErrorBoundary` с теми же аргументами больше не перезапрашивает данные у `useSuspenseResource` / `useSuspenseResources`: перемонтирование снова бросает закэшированную ошибку. Для повтора вызовите `resource.invalidate(args)` перед сбросом. См. [сброс Error Boundary](./usage/react/README.md#сброс-error-boundary).
+- **Breaking:** `TErrorContext` стал объединением по `source`. У контекста запроса зарезервировано поле `retry` — пока не реализовано, вызов бросает ошибку. См. [контекст `mapError`](./query/api/README.md#контекст-terrorcontext).
+
+### Fixed
+- `useSuspenseResource` и `useSuspenseResources` могли отправить лишний запрос до сброса `ErrorBoundary`, когда React повторял рендер после ошибки. Теперь повторный рендер видит ту же ошибку, в том числе при `retentionTime: 0`, а `queryFn` никогда не запускается внутри рендера.
+
 ## [0.13.1] - 2026-10-04
 
 ### Added

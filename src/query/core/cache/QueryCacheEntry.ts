@@ -24,6 +24,11 @@ import { CacheEntry } from "./CacheEntry";
 
 // ==================== QueryCacheEntry ====================
 
+/** `retry` of a query's {@link TErrorContext}: reserved, not implemented yet. */
+function retryNotImplemented(): never {
+    throw new Error("[QueryCacheEntry] mapError ctx.retry() is not implemented yet");
+}
+
 /**
  * Lets a run revalidate in place instead of being restarted — for a queryFn
  * whose open stream brings fresh data on its own (the projection resource).
@@ -827,12 +832,15 @@ export class QueryCacheEntry<TArgs, TData>
 
     /** Provenance handed to `mapError` for any failure surfaced by this entry. */
     private _errorContext(): TErrorContext {
-        return {
-            source: this._errorSource,
+        const provenance = {
             args: this.keyedArgs.value,
             entryKey: this.keyedArgs.key,
             key: this._resourceKey,
         };
+
+        return this._errorSource === "query"
+            ? { ...provenance, source: "query", retry: retryNotImplemented }
+            : { ...provenance, source: "command" };
     }
 
     /**
