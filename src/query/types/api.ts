@@ -15,7 +15,9 @@ import type { TApiSnapshot } from "./snapshot";
 // ==================== Error Mapping Types ====================
 
 /**
- * Context passed to {@link TMapError} alongside the raw error.
+ * Provenance passed to {@link TMapError} alongside the raw error. Lets a single
+ * api-level mapper branch on where the failure originated without wrapping the
+ * error itself. Discriminated by `source`.
  */
 export type TErrorContext = {
     /** The arguments the failing operation ran with (typed `unknown` — one api-level mapper serves resources/commands with differing arg types). */
@@ -28,14 +30,9 @@ export type TErrorContext = {
     | {
           source: "query";
           /**
-           * Re-run this failed query, keeping its error visible while the retry is
-           * pending. Holds the entry until a result is stored or the run is
-           * aborted. After a result, eviction is deferred for 5 s so a
-           * deferred Error Boundary reset can read it. Call from an event
-           * handler, not during mapping or render.
-           * Does nothing once this failure is no longer current, invalidated, or
-           * its cache entry has been removed. For a projection that surfaces an
-           * already-mapped error, this retries the original query.
+           * Reserved for re-running this failed query. **Not implemented yet:**
+           * calling it throws. To re-query after an Error Boundary reset, call
+           * `resource.invalidate(args)` before resetting the boundary.
            */
           retry: () => void;
       }

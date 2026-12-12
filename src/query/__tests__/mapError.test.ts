@@ -1,4 +1,3 @@
-import { Subject, throwError, type Observable } from "rxjs";
 import { assertType, describe, expect, it, vi } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
@@ -234,123 +233,23 @@ describe("mapError — context", () => {
         expect(ctx.args).toBe("payload");
         expect(ctx.key).toBe("saveUser");
     });
-});
 
-describe("mapError — query retry", () => {
-    it.each(["data", "failure", "cancellation"] as const)(
-        "releases the retry hold after %s without a remount",
-        async (outcome) => {
-            vi.useFakeTimers();
-            try {
-                const api = createApi({
-                    mapError: (cause, ctx) => (ctx.source === "query" ? { cause, retry: ctx.retry } : null),
-                });
-                const stream = new Subject<string>();
-                const queryFn = vi
-                    .fn<() => Observable<string>>(() => stream)
-                    .mockImplementationOnce(() => throwError(() => new Error("down")));
-                const resource = api.createResource<number, string>({ queryFn, retentionTime: 0 });
-
-                await expect(resource.ensure(1)).rejects.toHaveProperty("cause.message", "down");
-                const entry = resource.getEntry(1);
-                expect(entry?.isMelting).toBe(true);
-                resource.getState(1).error!.retry();
-                await vi.advanceTimersByTimeAsync(6000);
-                expect(resource.getEntry(1) === entry).toBe(true);
-                expect(stream.observed).toBe(true);
-
-                if (outcome === "cancellation") {
-                    resource.invalidate(1);
-                } else {
-                    if (outcome === "data") stream.next("recovered");
-                    else stream.error(new Error("still down"));
-                    await vi.advanceTimersByTimeAsync(4999);
-                }
-
-                expect(resource.getEntry(1)?.isMelting).toBe(true);
-                await vi.advanceTimersByTimeAsync(1);
-                expect(resource.getEntry(1)).toBeNull();
-                expect(stream.observed).toBe(false);
-                expect(queryFn).toHaveBeenCalledTimes(2);
-            } finally {
-                vi.useRealTimers();
-            }
-        },
-    );
-
-    it("only retries the current failure, even if a later failure maps to the same value", async () => {
-        const retries: (() => void)[] = [];
-        const api = createApi({
-            mapError: (_, ctx) => {
-                if (ctx.source === "query") {
-                    // The failure is not stored during mapping.
-                    ctx.retry();
-                    retries.push(ctx.retry);
-                }
-                return "down";
-            },
+    it("exposes a query retry that is not implemented yet: it throws and leaves the entry as is", async () => {
+        const mapError = vi.fn((error: unknown, _ctx: TErrorContext) => error);
+        const api = createApi({ mapError });
+        const queryFn = vi.fn(async () => {
+            throw new Error("x");
         });
-        const queryFn = vi
-            .fn<() => Promise<string>>()
-            .mockRejectedValueOnce(new Error("first"))
-            .mockRejectedValueOnce(new Error("second"))
-            .mockResolvedValueOnce("recovered");
         const resource = api.createResource<number, string>({ queryFn, retentionTime: false });
 
-        await expect(resource.ensure(1)).rejects.toBe("down");
-        const firstRetry = retries[0];
-        expect(queryFn).toHaveBeenCalledTimes(1);
-
-        firstRetry();
-        firstRetry();
-        expect(queryFn).toHaveBeenCalledTimes(2);
+        resource.getEntry(1, true);
         await flushMicrotasks();
-        expect(retries).toHaveLength(2);
-        firstRetry();
-        expect(queryFn).toHaveBeenCalledTimes(2);
 
-        retries[1]();
-        await expect(resource.ensure(1)).resolves.toBe("recovered");
-        retries[1]();
-        expect(queryFn).toHaveBeenCalledTimes(3);
-    });
-
-    it("does not retry a melting failure after invalidation", async () => {
-        const api = createApi({
-            mapError: (cause, ctx) => (ctx.source === "query" ? { cause, retry: ctx.retry } : null),
-        });
-        const queryFn = vi.fn(async () => {
-            throw new Error("down");
-        });
-        const resource = api.createResource<number, string>({ queryFn, retentionTime: false });
-
-        await expect(resource.ensure(1)).rejects.toHaveProperty("cause.message", "down");
-        const entry = resource.getEntry(1)!;
-        const error = resource.getState(1).error!;
-        expect(entry.isMelting).toBe(true);
-        resource.invalidate(1);
-        error.retry();
+        const ctx = mapError.mock.calls[0]![1];
+        if (ctx.source !== "query") throw new Error("expected a query context");
+        expect(() => ctx.retry()).toThrow("not implemented");
+        expect(resource.getEntry(1)!.peek().status).toBe("error");
         expect(queryFn).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not retry after eviction, even if a replacement entry fails", async () => {
-        const retries: (() => void)[] = [];
-        const api = createApi({
-            mapError: (error, ctx) => {
-                if (ctx.source === "query") retries.push(ctx.retry);
-                return error;
-            },
-        });
-        const queryFn = vi.fn(async () => {
-            throw new Error("down");
-        });
-        const resource = api.createResource<number, string>({ queryFn, retentionTime: 0 });
-
-        await expect(resource.ensure(1)).rejects.toThrow("down");
-        await vi.waitFor(() => expect(resource.getEntry(1)).toBeNull());
-        await expect(resource.ensure(1)).rejects.toThrow("down");
-        retries[0]();
-        expect(queryFn).toHaveBeenCalledTimes(2);
     });
 });
 
@@ -607,7 +506,7 @@ describe("mapError — type-level", () => {
                 if (ctx.source === "query") {
                     assertType<() => void>(ctx.retry);
                 } else {
-                    // @ts-expect-error Commands must be re-executed.
+                    // @ts-expect-error A command is re-executed, not retried.
                     void ctx.retry;
                 }
                 return error;

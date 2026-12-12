@@ -68,6 +68,16 @@ function isRenderable(state: TResourceClutchState<unknown, unknown, unknown>): b
     return state.hasData || state.status === "error";
 }
 
+/**
+ * How long {@link ResourceClutch.whenSettled} keeps the entry after a settle on
+ * data or a failure. React commits the render it wakes within a few hundred
+ * ms (its fallback throttle is 300 ms), may replay a render that threw, and
+ * gives no sign of a render it discards, so this bounds all of them: a
+ * committed render holds the entry well within it, while a throwing or
+ * discarded one leaves it to the policy once it runs out.
+ */
+const SETTLED_KEEP_MS = 5_000;
+
 /** The `waitForDone` rule: no query is in flight — `idle`, `success` or `error`. */
 function isDone(state: TResourceClutchState<unknown, unknown, unknown>): boolean {
     return !state.isPending;
@@ -290,7 +300,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
      * holding it. Shared by {@link whenSettled} and `useSuspenseResources`.
      */
     _keepSettled = (): void => {
-        this._tracking$.peek()?.current$.peek()?._keepSettled();
+        this._tracking$.peek()?.current$.peek()?._keepFor(SETTLED_KEEP_MS);
     };
 
     /**

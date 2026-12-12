@@ -5,6 +5,7 @@ import type {
     IPatchHandle,
     IQueryCacheEntry,
     IQueryCacheEntryOptions,
+    TErrorContext,
     TInFlightPolicy,
     TInvalidateOptions,
     TKeyed,
@@ -23,11 +24,10 @@ import { CacheEntry } from "./CacheEntry";
 
 // ==================== QueryCacheEntry ====================
 
-/**
- * Give React time to replay and commit after a settle. A throwing or
- * discarded render might never take a hold, so the grace period is bounded.
- */
-const SETTLED_KEEP_MS = 5_000;
+/** `retry` of a query's {@link TErrorContext}: reserved, not implemented yet. */
+function retryNotImplemented(): never {
+    throw new Error("[QueryCacheEntry] mapError ctx.retry() is not implemented yet");
+}
 
 /**
  * Lets a run revalidate in place instead of being restarted — for a queryFn
@@ -106,8 +106,6 @@ export class QueryCacheEntry<TArgs, TData>
     }
 
     private readonly _mapError: TMapError;
-    /** The retry callback of the current failure, even if the mapper reuses error values. */
-    private _retryFailure: (() => void) | null = null;
     private readonly _errorSource: "query" | "command";
     private readonly _resourceKey: string | undefined;
     private readonly _onStreamPatch: (() => void) | undefined;
@@ -380,7 +378,18 @@ export class QueryCacheEntry<TArgs, TData>
      * in-flight state a non-null `error` is what marks the run as a retry.
      */
     retry(): void {
-        this._retry();
+        const machine = this._machine;
+
+        if (machine.status !== "error" && machine.status !== "invalidate-error") {
+            console.warn(`[QueryCacheEntry] retry() called in invalid state: ${machine.status}`);
+            return;
+        }
+
+        this._setMachine(machine.retry(), "retry");
+        // The run that starts here settles fresh: it clears any pending mark.
+        // A retry of a failed revalidation still answers that invalidation,
+        // under the same policy.
+        this._execute(this._runPolicy);
     }
 
     /** Create an optimistic patch. Returns null if state has no data. */
@@ -556,7 +565,6 @@ export class QueryCacheEntry<TArgs, TData>
 
     /** Abort any in-flight request before completing the entry. */
     override complete(): void {
-        this._retryFailure = null;
         this._abortRun();
         // Completing the state stream rejects all pending waiters with CacheEntryRemovedError.
         super.complete();
@@ -564,11 +572,6 @@ export class QueryCacheEntry<TArgs, TData>
     }
 
     // ==================== Internal ====================
-
-    /** @internal Defer eviction long enough for a render to observe the outcome. */
-    _keepSettled(): void {
-        this._keepFor(SETTLED_KEEP_MS);
-    }
 
     /**
      * @internal The transition algebra over the entry's current state.
@@ -595,9 +598,6 @@ export class QueryCacheEntry<TArgs, TData>
      * without a synchronous caller go — `config.onUnhandledError` of RxJS.
      */
     _setMachine(machine: MachineBase<TArgs, TData>, actionName?: string): void {
-        if (machine.state.status !== "error" && machine.state.status !== "invalidate-error") {
-            this._retryFailure = null;
-        }
         try {
             this.set(machine.state, actionName);
         } catch (error) {
@@ -820,11 +820,7 @@ export class QueryCacheEntry<TArgs, TData>
                 complete: () =>
                     finish(() => {
                         const removed = new CacheEntryRemovedError("data loaded");
-                        reject(
-                            opts.mapRemoval
-                                ? this._mapError(removed, { ...this._errorMetadata, source: "command" })
-                                : removed,
-                        );
+                        reject(opts.mapRemoval ? this._mapError(removed, this._errorContext()) : removed);
                     }),
             });
 
@@ -834,27 +830,17 @@ export class QueryCacheEntry<TArgs, TData>
         });
     }
 
-    /** Metadata shared by the query and command error contexts. */
-    private get _errorMetadata() {
-        return {
+    /** Provenance handed to `mapError` for any failure surfaced by this entry. */
+    private _errorContext(): TErrorContext {
+        const provenance = {
             args: this.keyedArgs.value,
             entryKey: this.keyedArgs.key,
             key: this._resourceKey,
         };
-    }
 
-    private _retry(keepForRender = false): void {
-        const machine = this._machine;
-
-        if (machine.status !== "error" && machine.status !== "invalidate-error") {
-            console.warn(`[QueryCacheEntry] retry() called in invalid state: ${machine.status}`);
-            return;
-        }
-
-        this._setMachine(machine.retry(), "retry");
-        // The new run clears any pending mark. A retry of a failed
-        // revalidation still answers that invalidation under the same policy.
-        this._execute(this._runPolicy, keepForRender);
+        return this._errorSource === "query"
+            ? { ...provenance, source: "query", retry: retryNotImplemented }
+            : { ...provenance, source: "command" };
     }
 
     /**
@@ -867,17 +853,7 @@ export class QueryCacheEntry<TArgs, TData>
      */
     private _normalizeError(error: unknown): unknown {
         if (error instanceof PreMappedError) return error.error;
-        if (this._errorSource === "command") {
-            return this._mapError(error, { ...this._errorMetadata, source: "command" });
-        }
-
-        const retry = (): void => {
-            if (this._retryFailure === retry && !this._isInvalidated && !this.isCompleted) this._retry(true);
-        };
-        const mappedError = this._mapError(error, { ...this._errorMetadata, source: "query", retry });
-        // Arm only after mapping, immediately before publishing the failed state.
-        this._retryFailure = retry;
-        return mappedError;
+        return this._mapError(error, this._errorContext());
     }
 
     /** Record a run's normalized failure in the entry's state. */
@@ -908,10 +884,8 @@ export class QueryCacheEntry<TArgs, TData>
      * @param invalidationPolicy - The in-flight policy of the invalidation the
      *   run answers (see {@link _invalidationRunPolicy}); `null` — the
      *   default — for a cold load.
-     * @param keepForRender - Hold an explicit `mapError` retry through its first
-     *   outcome, then defer eviction so a boundary reset can observe it.
      */
-    _execute(invalidationPolicy: TInFlightPolicy | null = null, keepForRender = false): void {
+    _execute(invalidationPolicy: TInFlightPolicy | null = null): void {
         // Abort any in-flight request (also tears down a previous run's stream
         // subscription via its abort listener).
         this._abortRun();
@@ -944,19 +918,6 @@ export class QueryCacheEntry<TArgs, TData>
 
         const controller = new AbortController();
         this._runController = controller;
-        if (keepForRender) {
-            // Observe before invoking queryFn: a stream can settle synchronously.
-            // This wait also releases on abort, and an open stream stops holding
-            // after its first result is stored.
-            void this._awaitState(
-                (state) => {
-                    const outcome = this._settleQueryOutcome(state);
-                    if (outcome) this._keepSettled();
-                    return outcome;
-                },
-                { keepalive: true, signal: controller.signal },
-            ).catch(() => {});
-        }
         this._notifyActivity();
 
         const coldLoad = this._coldLoad;

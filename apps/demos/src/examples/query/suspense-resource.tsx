@@ -14,37 +14,28 @@ const DB: Record<number, User> = {
     1: { id: 1, name: 'Ада Лавлейс', role: 'Первый программист', emoji: '👩‍💻' },
     2: { id: 2, name: 'Алан Тьюринг', role: 'Криптограф', emoji: '🧠' },
     3: { id: 3, name: 'Грейс Хоппер', role: 'Контр-адмирал', emoji: '⚓' },
-    4: { id: 4, name: 'Кэтрин Джонсон', role: 'Математик', emoji: '🚀' },
 };
-
-class RetryableProfileError extends Error {
-    constructor(cause: unknown, readonly retry: () => void) {
-        super(cause instanceof Error ? cause.message : 'Не удалось загрузить профиль', { cause });
-    }
-}
 
 const api = createApi({
     plugins: [reactHooksPlugin()],
-    mapError: (cause, ctx) =>
-        ctx.source === 'query' ? new RetryableProfileError(cause, ctx.retry) : cause,
 });
 
-// Simulate a transient failure the first time profile #4 is requested.
-let failedProfile4 = false;
+// Каждый профиль грузится 1 секунду. Профиль #4 отсутствует — запрос падает с ошибкой.
 const userResource = api.createResource({
     key: 'suspense-user',
     queryFn: async ({ id }: { id: number }): Promise<User> => {
         await new Promise(resolve => setTimeout(resolve, 1000));
-        if (id === 4 && !failedProfile4) {
-            failedProfile4 = true;
-            throw new Error('Временная ошибка загрузки профиля #4');
+        const user = DB[id];
+        if (!user) {
+            throw new Error(`Профиль #${id} не найден на сервере`);
         }
-        return DB[id];
+        return user;
     },
 });
 
+// Error Boundary ловит ошибку, которую useSuspenseResource бросает при провале запроса.
 interface BoundaryProps {
-    onBack: () => void;
+    onRetry: () => void;
     children?: React.ReactNode;
 }
 
@@ -56,23 +47,11 @@ class ProfileErrorBoundary extends React.Component<BoundaryProps, { error: Error
     }
 
     render() {
-        const { error } = this.state;
-        if (error) {
+        if (this.state.error) {
             return (
                 <div className="p-4 bg-danger-50 border border-danger-200 rounded-lg text-center space-y-3">
-                    <p className="text-danger font-semibold">❌ {error.message}</p>
-                    {error instanceof RetryableProfileError && (
-                        <Button
-                            color="danger"
-                            onPress={() => {
-                                error.retry();
-                                this.setState({ error: null });
-                            }}
-                        >
-                            Повторить запрос
-                        </Button>
-                    )}
-                    <Button color="danger" variant="flat" onPress={this.props.onBack}>
+                    <p className="text-danger font-semibold">❌ {this.state.error.message}</p>
+                    <Button color="danger" variant="flat" onPress={this.props.onRetry}>
                         Вернуться к рабочему профилю
                     </Button>
                 </div>
@@ -82,7 +61,8 @@ class ProfileErrorBoundary extends React.Component<BoundaryProps, { error: Error
     }
 }
 
-// The hook suspends until there is data to render or an error to throw.
+// Этот компонент «приостанавливается»: пока данных нет — useSuspenseResource бросает
+// промис, и React показывает ближайший <Suspense fallback>. data всегда не null.
 function ProfileCard({ id }: { id: number }) {
     const { data, isInvalidating } = userResource.useSuspenseResource({ id });
 
@@ -117,15 +97,16 @@ export function Base() {
                             variant={id === n ? 'solid' : 'flat'}
                             onPress={() => setId(n)}
                         >
-                            {n === 4 ? '#4 (сбой при первой загрузке)' : `#${n}`}
+                            {n === 4 ? '#4 (ошибка)' : `#${n}`}
                         </Button>
                     ))}
                 </div>
 
                 {/*
-                  Remount the Error Boundary when switching to another profile.
+                  key={id} пересоздаёт Error Boundary при смене профиля,
+                  чтобы пойманная ошибка не «залипала» при переключении.
                 */}
-                <ProfileErrorBoundary key={id} onBack={() => setId(1)}>
+                <ProfileErrorBoundary key={id} onRetry={() => setId(1)}>
                     <React.Suspense
                         fallback={
                             <div className="flex justify-center py-8">
@@ -140,8 +121,7 @@ export function Base() {
                 <Divider />
                 <p className="text-xs text-default-400 text-center">
                     Первый показ профиля «подвешивает» Suspense (Spinner). Уже загруженные профили
-                    показываются мгновенно из кэша. Первая загрузка профиля #4 падает;
-                    кнопка «Повторить запрос» запускает его снова и сбрасывает Error Boundary.
+                    показываются мгновенно из кэша. Профиль #4 бросает ошибку — её ловит Error Boundary.
                 </p>
             </CardBody>
         </Card>
