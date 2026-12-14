@@ -1,46 +1,23 @@
 import type { Observable, Subject } from "rxjs";
 
+
+
 import type { ReadonlySignal, TBeforeDevtoolsPushFn } from "@/signals/types";
 
-import type { TMapError } from "./api";
-import type { IPatchHandle, TInFlightPolicy, TInvalidateOptions, TKeyed, TQueryEntryState } from "./common";
 
-// ==================== Cache Interfaces ====================
+
+import type { TMapError } from "./api";
+import type { IPatchHandle, TInFlightPolicy, TInvalidateOptions, TKeyed, TQueryEntryPendingState, TQueryEntryState, TQueryEntrySuccessState } from "./common";
+
+
+// ==================== Cache Options ====================
 
 export interface ICacheEntryOptions<TState> {
-    /**
-     * How long the entry survives its last subscriber. The function form is
-     * evaluated on every `active → retention` transition — inside the last
-     * subscriber's teardown — and is handed the entry's own state as it stands
-     * then. Its result is normalized exactly like a static value (`false` /
-     * `Infinity` / over the `setTimeout` limit keep the entry, a negative value
-     * or `NaN` evicts it at once); a throw is caught, logged against
-     * {@link devtoolsKey} and treated as an immediate eviction.
-     */
+    onActive: () => void;
+    onMelting: () => void;
     retentionTime: number | false | ((state: TState) => number | false);
     devtoolsKey: string;
     beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TState>;
-}
-
-/**
- * Reactive container over a single state value. `TState` is both what the entry
- * stores and what it publishes: {@link IQueryCacheEntry} instantiates it with the
- * flat {@link TQueryEntryState} record.
- */
-export interface ICacheEntry<TState> {
-    readonly completed$: Subject<void>;
-    /** The state as a signal: reading it in a `Computed` / `Effect` holds the entry, `peek()` does not. */
-    readonly state$: ReadonlySignal<TState>;
-    /** Whether nobody holds the entry — it is in retention, its `retentionTime` counting down. */
-    readonly isMelting: boolean;
-    /**
-     * Keep the entry `active` without subscribing to its state. Returns the
-     * release; idempotent, and a no-op on a completed entry.
-     */
-    hold(): () => void;
-    peek(): TState;
-    set(state: TState, actionName?: string): void;
-    complete(): void;
 }
 
 // ==================== QueryCacheEntry Options & Interface ====================
@@ -69,7 +46,9 @@ export interface IQueryCacheEntryOptions<TArgs, TData> {
      * {@link isInvalidated} the first hold starts it), a data state is a
      * hydrated snapshot.
      */
-    initialState?: TQueryEntryState<TArgs, TData>;
+    initialState?:
+        | { status: "pending"; args: TArgs; isStale: boolean; data?: null }
+        | { status: "success"; args: TArgs; isStale: boolean; data: TData; updatedAt?: number };
     /**
      * Start the entry marked for revalidation (a stale snapshot): it re-queries
      * on its first hold instead of at creation. Only meaningful together with
@@ -89,35 +68,22 @@ export interface IQueryCacheEntryOptions<TArgs, TData> {
      * (a one-time warning unless `allowStreamPatches` is set).
      */
     onStreamPatch?: () => void;
+
+    beforeInvalidate?: () => boolean | void;
 }
 
-export interface IQueryCacheEntry<TArgs, TData> extends ICacheEntry<TQueryEntryState<TArgs, TData>> {
+export interface IQueryCacheEntry<TArgs, TData> {
     readonly keyedArgs: TKeyed<TArgs>;
-    // state$ / peek() / set() are inherited from ICacheEntry<TQueryEntryState<TArgs, TData>>
-    /**
-     * Whether the entry owes a revalidation: it was invalidated while melting,
-     * or while a run it was told to trail is in flight, or a run left flight
-     * without landing the load the entry waits for. The owed run starts as
-     * soon as the entry is held with nothing in flight — on the next hold, or
-     * when the trailed run settles.
-     */
-    readonly isInvalidated: boolean;
-    /**
-     * Re-check what the entry shows: an active entry re-queries at once, a
-     * melting one is marked and re-queries on its first hold. With a run in
-     * flight, `opts.inFlight` (else the entry's `invalidateInFlight`) decides
-     * whether that run is cancelled, trailed or joined — see
-     * {@link TInFlightPolicy}.
-     * Never throws.
-     */
-    invalidate(opts?: TInvalidateOptions): void;
-    /** @deprecated Renamed to {@link invalidate}. Will be removed in 0.14.0. */
-    refresh(): void;
+    readonly $completed: Promise<void>;
+    readonly value$: ReadonlySignal<TQueryEntryState<TArgs, TData>>;
+
+    peek(): TQueryEntryState<TArgs, TData>;
+    set(state: TQueryEntryState<TArgs, TData>, actionName?: string): void;
+    invalidate(opts?: TInvalidateOptions, actionName?: string): void;
+
     retry(): void;
     createPatch(patchFn: (data: TData) => void): IPatchHandle | null;
-    /** @experimental Low-level primitive backing the imperative fetch API; may change before stabilization. */
     whenLoaded(signal?: AbortSignal): Promise<TData>;
-    /** @experimental Low-level primitive backing the imperative fetch API; may change before stabilization. */
     whenFetched(signal?: AbortSignal): Promise<TData>;
 }
 

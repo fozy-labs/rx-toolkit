@@ -5,7 +5,7 @@ import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/helpers/unhandled-rejections";
 import type { QueryCacheEntry } from "@/query/core/cache/QueryCacheEntry";
 import { CacheEntryRemovedError } from "@/query/core/errors";
-import { pendingEntryState } from "@/query/core/machine/machine-helpers";
+import { pendingEntryPayload } from "@/query/core/machine/machine-helpers";
 import { Resource } from "@/query/core/resource/Resource";
 import { ResourceClutch } from "@/query/core/resource/ResourceClutch";
 import { stableStringify } from "@/query/lib/stableStringify";
@@ -3446,7 +3446,7 @@ describe("CacheEntry — set after complete() is ignored", () => {
         entry.complete();
 
         // Attempt to set after complete — CacheEntry._isCompleted guards this
-        entry.set(pendingEntryState<number>(1));
+        entry.set(pendingEntryPayload<number>(1));
 
         // peek() on the underlying state should still return the last value
         expect(entry.peek().status).toBe("success");

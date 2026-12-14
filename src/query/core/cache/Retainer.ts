@@ -1,7 +1,3 @@
-import { Observable } from "rxjs";
-
-// ==================== Retainer ====================
-
 export interface TRetainerOptions {
     /**
      * The retention policy, already normalized: the delay in ms before
@@ -23,49 +19,16 @@ export interface TRetainerOptions {
     onExpire: () => void;
 }
 
-/**
- * The single owner of an entry's hold count and retention timer.
- *
- * A hold is what keeps an entry `active`; an entry without holds is `melting`
- * (in retention): the timer armed by {@link TRetainerOptions.retentionTime}
- * evicts it unless a hold comes first. Subscribing to {@link obs} is a hold for
- * the life of the subscription; {@link hold} is the same thing without a data
- * subscription. Knows nothing about the data it guards.
- *
- * An entry is born melting — nobody holds it until someone subscribes — but
- * without a timer: the policy runs on the `active → retention` transition
- * only, so an entry that was never held is never evaluated and never expires.
- * That is what lets a consumer create an entry and hold it in the same tick
- * without racing the timer, and what lets a policy assume that its first
- * evaluation follows a real hold (see `Command.execute`).
- */
-export class Retainer<T> {
+export class Retainer {
     private _holds = 0;
     private _timer: ReturnType<typeof setTimeout> | null = null;
     private _isDisposed = false;
     /** The `Date.now()` before which the timer does not evict (see {@link keepFor}). */
     private _keepUntil = 0;
 
-    /** The source, held for as long as the subscription lives. */
-    readonly obs: Observable<T>;
-
     constructor(
-        private readonly _source: Observable<T>,
         private readonly _opts: TRetainerOptions,
-    ) {
-        this.obs = new Observable<T>((subscriber) => {
-            // Hold first: if `onActive` changes the state synchronously, the
-            // subscriber's first value is already the new one.
-            const release = this.hold();
-            const subscription = this._source.subscribe(subscriber);
-            return () => {
-                // Detach first: `onMelting` and the policy see the entry
-                // without this subscriber.
-                subscription.unsubscribe();
-                release();
-            };
-        });
-    }
+    ) {}
 
     /** Whether nobody holds the entry — it is in retention. */
     get isMelting(): boolean {
@@ -116,7 +79,7 @@ export class Retainer<T> {
      * suspended render retried and committed by React, or discarded. A
      * shorter call does not cut a standing one short.
      */
-    keepFor(ms: number): void {
+    holdTime(ms: number): void {
         this._keepUntil = Math.max(this._keepUntil, Date.now() + ms);
     }
 

@@ -1,29 +1,23 @@
-import type {
-    TErrorSlot,
-    TPatchEntry,
-    TPatchState,
-    TQueryEntryInvalidateErrorState,
-    TQueryEntryInvalidatingState,
-    TQueryEntryPendingState,
-    TQueryEntryState,
-    TQueryEntrySuccessState,
-} from "@/query/types";
+import type { TErrorSlot, TPatchEntry, TPatchState, TQueryEntryInvalidateErrorState, TQueryEntryInvalidatingState, TQueryEntryPendingState, TQueryEntryState, TQueryEntrySuccessState } from "@/query/types";
+
+
 
 import { processAllSettledPatches, processPatchState, replayPatchEntries, type TPatchResult } from "../patcher";
 
+
+
+
+
 // ==================== Initial states ====================
 
-/**
- * The state a fresh cache entry starts in: a first load of `args`, with nothing
- * to show and no failure behind it.
- */
-export function pendingEntryState<TArgs>(args: TArgs): TQueryEntryPendingState<TArgs> {
+export function pendingEntryPayload<TArgs, TData>(args: TArgs): TQueryEntryPendingState<TArgs, TData>["payload"] {
     return {
         status: "pending",
         args,
         data: null,
         error: null,
         updatedAt: null,
+        isStale: false,
     };
 }
 

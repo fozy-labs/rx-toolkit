@@ -282,6 +282,24 @@ describe("stream queryFn — teardown and resubscription", () => {
         expect(entry.state$.peek()).toMatchObject({ status: "success", data: "run2-value" });
     });
 
+    it.each(["error", "empty"])("trail resubscribes once after a stream ends with %s", (end) => {
+        const { stream, state } = trackedStream<string>();
+        const resource = createResource({ queryFn: () => stream, invalidateInFlight: "trail" });
+        const entry = resource.getEntry(undefined, true);
+        entry.hold();
+        const first = state.subscriber!;
+        entry.invalidate();
+        expect(state.subscribeCount).toBe(1);
+
+        if (end === "error") first.error(new Error("failed"));
+        else first.complete();
+
+        expect(state.subscribeCount).toBe(2);
+        state.subscriber!.next("fresh");
+        state.subscriber!.complete();
+        expect(state.subscribeCount).toBe(2);
+    });
+
     it("invalidateInFlight: 'trail' — invalidate() on a held entry with an open stream waits for it to complete", () => {
         const { stream, state } = trackedStream<string>();
         const resource = createResource({ queryFn: () => stream, invalidateInFlight: "trail" });

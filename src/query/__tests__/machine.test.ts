@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QueryEntryStateError, QueryEntryTransitionError } from "../core/errors";
 import { Machine, MachineBase } from "../core/machine/Machine";
-import { pendingEntryState, snapshotEntryState } from "../core/machine/machine-helpers";
+import { pendingEntryPayload, snapshotEntryState } from "../core/machine/machine-helpers";
 import { MachineInvalidating } from "../core/machine/MachineInvalidating";
 import { MachinePending } from "../core/machine/MachinePending";
 import type { TQueryEntryState } from "../types";
@@ -17,7 +17,7 @@ const DATA: TestData = { name: "Alice", count: 10 };
 const DATA2: TestData = { name: "Bob", count: 20 };
 
 function makePending() {
-    return Machine.of<TestArgs, TestData>(pendingEntryState(ARGS));
+    return Machine.of<TestArgs, TestData>(pendingEntryPayload(ARGS));
 }
 
 function makeSuccess() {
@@ -52,7 +52,7 @@ describe("Machine", () => {
 
     describe("pendingEntryState()", () => {
         it("creates a state with status 'pending' and null data/error/updatedAt", () => {
-            const state = pendingEntryState<TestArgs>(ARGS);
+            const state = pendingEntryPayload<TestArgs>(ARGS);
             expect(state.status).toBe("pending");
             expect(state.data).toBeNull();
             expect(state.error).toBeNull();
@@ -68,7 +68,7 @@ describe("Machine", () => {
 
         it("preserves args reference", () => {
             const args = { id: 42 };
-            const state = pendingEntryState<TestArgs>(args);
+            const state = pendingEntryPayload<TestArgs>(args);
             expect(state.args).toBe(args);
         });
     });
@@ -836,7 +836,7 @@ describe("Machine", () => {
             // Create a situation where rebase patches can't apply.
             // We need an incompatible structure change.
             type Complex = { items: number[] };
-            const m = Machine.of<string, Complex>(pendingEntryState("a")).success({ items: [1, 2, 3] });
+            const m = Machine.of<string, Complex>(pendingEntryPayload("a")).success({ items: [1, 2, 3] });
 
             // Patch: modify index 2
             const { machine: patched, handle } = m.createPatch((d) => {
@@ -870,7 +870,7 @@ describe("Machine", () => {
             // the last real settle, never a `success` carrying data the server
             // never sent.
             type Nested = { items: { n: number }[] };
-            const base = new MachinePending<string, Nested>(pendingEntryState("a")).success({ items: [{ n: 1 }] });
+            const base = new MachinePending<string, Nested>(pendingEntryPayload("a")).success({ items: [{ n: 1 }] });
 
             const { machine: patched } = base.createPatch((draft) => {
                 draft.items[0]!.n = 99;
@@ -890,7 +890,7 @@ describe("Machine", () => {
 
         it("scenario 7: the run after a discarded replay lands in a clean success", () => {
             type Nested = { items: { n: number }[] };
-            const base = new MachinePending<string, Nested>(pendingEntryState("a")).success({ items: [{ n: 1 }] });
+            const base = new MachinePending<string, Nested>(pendingEntryPayload("a")).success({ items: [{ n: 1 }] });
 
             const { machine: patched } = base.createPatch((draft) => {
                 draft.items[0]!.n = 99;
@@ -910,7 +910,7 @@ describe("Machine", () => {
 
         it("scenario 8: a discarded stream emission leaves success for invalidating", () => {
             type Nested = { items: { n: number }[] };
-            const base = new MachinePending<string, Nested>(pendingEntryState("a")).success({ items: [{ n: 1 }] });
+            const base = new MachinePending<string, Nested>(pendingEntryPayload("a")).success({ items: [{ n: 1 }] });
             const { machine: patched } = base.createPatch((draft) => {
                 draft.items[0]!.n = 99;
             });
@@ -928,7 +928,7 @@ describe("Machine", () => {
 
         it("scenario 9: a patch settle that cannot replay the stack leaves success for invalidating", () => {
             type Nested = { items: { n: number }[] };
-            const base = new MachinePending<string, Nested>(pendingEntryState("a")).success({ items: [{ n: 1 }] });
+            const base = new MachinePending<string, Nested>(pendingEntryPayload("a")).success({ items: [{ n: 1 }] });
             // Patch 2 edits the item patch 1 adds: once patch 1 is aborted, patch 2 cannot replay.
             const { machine: m1, handle: h1 } = base.createPatch((draft) => {
                 draft.items.push({ n: 2 });

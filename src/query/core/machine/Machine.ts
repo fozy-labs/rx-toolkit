@@ -1,10 +1,14 @@
 import type { TQueryEntryState } from "@/query/types";
 
+
+
 import { MachineError } from "./MachineError";
 import { MachineInvalidateError } from "./MachineInvalidateError";
 import { MachineInvalidating } from "./MachineInvalidating";
 import { MachinePending } from "./MachinePending";
 import { MachineSuccess } from "./MachineSuccess";
+import { MachineBase } from "./MachineBase";
+
 
 export { MachineBase } from "./MachineBase";
 
@@ -31,8 +35,11 @@ export namespace Machine {
      * identity concerns: nested references — notably `patchState.patches`, whose
      * entries a live patch handle mutates — are carried over untouched.
      */
-    export function of<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): Machine<TArgs, TData> {
-        switch (state.status) {
+    export function of<TArgs, TData>(
+        state: TQueryEntryState<TArgs, TData>,
+        commit: (machine: MachineBase<TArgs, TData>, actionName?: string) => void,
+    ): Machine<TArgs, TData> {
+        switch (state.payload.status) {
             case "pending":
                 return new MachinePending<TArgs, TData>(state);
             case "success":

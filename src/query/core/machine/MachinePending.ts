@@ -1,14 +1,17 @@
 import type { TQueryEntryErrorState, TQueryEntryPendingState, TQueryEntrySuccessState } from "@/query/types";
 
+
+
 import { MachineBase } from "./MachineBase";
 import { MachineError } from "./MachineError";
 import { MachineSuccess } from "./MachineSuccess";
 
+
 export class MachinePending<TArgs, TData> extends MachineBase<TArgs, TData> {
     readonly status = "pending" as const;
-    declare readonly state: TQueryEntryPendingState<TArgs>;
+    declare readonly state: TQueryEntryPendingState<TArgs, TData>;
 
-    constructor(state: TQueryEntryPendingState<TArgs>) {
+    constructor(state: TQueryEntryPendingState<TArgs, TData>) {
         super(state);
     }
 
