@@ -1,3 +1,3 @@
-export * from "./signals.types";
-export * from "./SignalOptions";
 export * from "./normalizeSignalOptions";
+export * from "./SignalOptions";
+export * from "./signals.types";

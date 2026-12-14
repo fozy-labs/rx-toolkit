@@ -1,11 +1,11 @@
-import { DevtoolsLike } from "@/common/devtools";
+import type { DevtoolsLike } from "@/common/devtools";
 
 export class SharedOptions {
-    static DEVTOOLS: DevtoolsLike | null = null;
-    static getScopeName: (() => string | null) | null = null;
+  static DEVTOOLS: DevtoolsLike | null = null;
+  static getScopeName: (() => string | null) | null = null;
 
-    static reset(): void {
-        SharedOptions.DEVTOOLS = null;
-        SharedOptions.getScopeName = null;
-    }
+  static reset(): void {
+    SharedOptions.DEVTOOLS = null;
+    SharedOptions.getScopeName = null;
+  }
 }

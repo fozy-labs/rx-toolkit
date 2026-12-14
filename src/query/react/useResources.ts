@@ -1,6 +1,6 @@
-import type { TResourcesInput, TResourcesState } from "@/query/types";
-
 import { useResourcesStore } from "./useResourcesStore";
+
+import type { TResourcesInput, TResourcesState } from "@/query/types";
 
 /**
  * Observe several resources at once: named slots (a record) or an array of
@@ -23,5 +23,5 @@ import { useResourcesStore } from "./useResourcesStore";
  * @param resources - A record or an array of bound resources or `SKIP`.
  */
 export function useResources<const T extends TResourcesInput>(resources: T): TResourcesState<T> {
-    return useResourcesStore(resources, "useResources", true).state as TResourcesState<T>;
+  return useResourcesStore(resources, "useResources", true).state as TResourcesState<T>;
 }

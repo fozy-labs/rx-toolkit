@@ -23,10 +23,10 @@ export type FormContext<D extends AnyDef> = D["__context"];
  * a context requirement.
  */
 export type FormInit<D extends AnyGroupDef> = {
-    state?: FormInitial<D>;
-    key?: string;
+  state?: FormInitial<D>;
+  key?: string;
 } & (unknown extends FormContext<D> ? { context?: FormContext<D> } : { context: FormContext<D> });
 
 /** The `init` parameter of `FormSignal.state` / `useForm`: optional unless a context is required. */
-export type FormInitArgs<D extends AnyGroupDef> =
-    unknown extends FormContext<D> ? [init?: FormInit<D>] : [init: FormInit<D>];
+export type FormInitArgs<D extends AnyGroupDef>
+  = unknown extends FormContext<D> ? [init?: FormInit<D>] : [init: FormInit<D>];

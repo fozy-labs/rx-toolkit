@@ -4,9 +4,9 @@
  * fails explicitly instead of leaving the entry pending forever.
  */
 export class EmptyStreamError extends Error {
-    override readonly name = "EmptyStreamError";
+  override readonly name = "EmptyStreamError";
 
-    constructor() {
-        super("Query stream completed without emitting a value");
-    }
+  constructor() {
+    super("Query stream completed without emitting a value");
+  }
 }

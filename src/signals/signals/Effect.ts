@@ -1,6 +1,6 @@
-import type { SubscriptionLike } from "rxjs";
-
 import { EffectNode } from "../base/core";
+
+import type { SubscriptionLike } from "rxjs";
 
 type Teardown = () => void;
 type EffectFn = () => void | Teardown;
@@ -19,19 +19,19 @@ type EffectFn = () => void | Teardown;
  *   subscriber, a bridge) that changes a signal the body read re-runs it.
  */
 export class Effect implements SubscriptionLike {
-    private readonly _node: EffectNode;
-    closed = false;
+  private readonly _node: EffectNode;
+  closed = false;
 
-    constructor(effectFn: EffectFn) {
-        this._node = new EffectNode(effectFn);
-    }
+  constructor(effectFn: EffectFn) {
+    this._node = new EffectNode(effectFn);
+  }
 
-    unsubscribe(): void {
-        this.closed = true;
-        this._node.unsubscribe();
-    }
+  unsubscribe(): void {
+    this.closed = true;
+    this._node.unsubscribe();
+  }
 
-    static create(effectFn: EffectFn) {
-        return new Effect(effectFn);
-    }
+  static create(effectFn: EffectFn) {
+    return new Effect(effectFn);
+  }
 }

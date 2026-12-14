@@ -11,5 +11,5 @@
  * @internal Not part of the public API.
  */
 export class PreMappedError {
-    constructor(readonly error: unknown) {}
+  constructor(readonly error: unknown) {}
 }

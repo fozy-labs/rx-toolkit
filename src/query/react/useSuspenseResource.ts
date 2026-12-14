@@ -1,7 +1,7 @@
-import type { IResource, TArgsOrVoid, TSuspenseResourceState } from "@/query/types";
-
 import { useResourceClutch, useResourceClutchState } from "./useResourceClutch";
 import { waitForSuspense } from "./waitForSuspense";
+
+import type { IResource, TArgsOrVoid, TSuspenseResourceState } from "@/query/types";
 
 /**
  * Suspense-enabled variant of `useResource`.
@@ -32,23 +32,23 @@ import { waitForSuspense } from "./waitForSuspense";
  *   `dataSource` narrowed to `placeholder | previous | current`.
  */
 export function useSuspenseResource<TArgs, TData, TError = unknown>(
-    resource: IResource<TArgs, TData, TError>,
-    args: TArgsOrVoid<TArgs>,
+  resource: IResource<TArgs, TData, TError>,
+  args: TArgsOrVoid<TArgs>,
 ): TSuspenseResourceState<TArgs, TData, TError> {
-    const clutch = useResourceClutch(resource, args);
+  const clutch = useResourceClutch(resource, args);
 
-    const state = useResourceClutchState(clutch);
+  const state = useResourceClutchState(clutch);
 
-    // 1. Something to show → render it, whatever the query is doing.
-    if (state.hasData) {
-        return state;
-    }
+  // 1. Something to show → render it, whatever the query is doing.
+  if (state.hasData) {
+    return state;
+  }
 
-    // 2. Failed with nothing to fall back on → let an Error Boundary handle it.
-    if (state.status === "error") {
-        throw state.error;
-    }
+  // 2. Failed with nothing to fall back on → let an Error Boundary handle it.
+  if (state.status === "error") {
+    throw state.error;
+  }
 
-    // 3. Idle or loading with nothing to show → suspend until data or error.
-    throw waitForSuspense(clutch);
+  // 3. Idle or loading with nothing to show → suspend until data or error.
+  throw waitForSuspense(clutch);
 }

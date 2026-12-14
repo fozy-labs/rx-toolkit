@@ -25,9 +25,9 @@ import { combineHooks } from "./mergeHooks";
  * semantics and additionally skips `false` entries. Will be removed in 0.14.0.
  */
 export function composeHooks<TArgs, TCtx>(
-    ...hooks: Array<((args: TArgs, ctx: TCtx) => void | Promise<void>) | undefined>
+  ...hooks: Array<((args: TArgs, ctx: TCtx) => void | Promise<void>) | undefined>
 ): ((args: TArgs, ctx: TCtx) => void | Promise<void>) | undefined {
-    type TFn = (args: TArgs, ctx: TCtx) => void | Promise<void>;
+  type TFn = (args: TArgs, ctx: TCtx) => void | Promise<void>;
 
-    return combineHooks(hooks.filter((hook): hook is TFn => hook != null));
+  return combineHooks(hooks.filter((hook): hook is TFn => hook != null));
 }

@@ -1,12 +1,5 @@
-import type { Patch } from "immer";
-
-
-
 import type { KEYED_BRAND, SKIP } from "../constants";
-
-
-
-
+import type { Patch } from "immer";
 
 // ==================== Keyed Arguments ====================
 
@@ -27,19 +20,17 @@ export type TArgsOrVoidOrSkip<TArgs> = TArgs extends void ? void | typeof SKIP :
  */
 export type TQueryEntryStatus = "pending" | "success" | "error" | "invalidating" | "invalidate-error";
 
-
 export type TInFlightMetaReq<TData> = {
-    inFlightType: "req";
-    inFlight: Promise<TData>;
-    abortController: AbortController;
+  inFlightType: "req";
+  inFlight: Promise<TData>;
+  abortController: AbortController;
 };
 
 export type TInFlightMetaStream<TData> = {
-    inFlightType: "stream";
-    inFlight: Promise<TData>;
-    abortController: AbortController;
+  inFlightType: "stream";
+  inFlight: Promise<TData>;
+  abortController: AbortController;
 };
-
 
 // In the in-flight states (`pending`, `invalidating`) `error` is the failure the
 // run retries: a load started by `retry()` carries it until the run settles,
@@ -47,67 +38,67 @@ export type TInFlightMetaStream<TData> = {
 // separate retry flag — a retry in flight *is* `error !== null`.
 
 export interface TQueryEntryPendingState<TArgs, TData> {
-    payload: {
-        status: "pending";
-        args: TArgs;
-        data: null;
-        error: unknown;
-        updatedAt: null;
-        isStale: boolean;
-    };
-    /** QueryEntry can initialize in pending without inFlightMeta */
-    inFlightMeta: TInFlightMetaReq<TData> | TInFlightMetaStream<TData> | null;
+  payload: {
+    status: "pending";
+    args: TArgs;
+    data: null;
+    error: unknown;
+    updatedAt: null;
+    isStale: boolean;
+  };
+  /** QueryEntry can initialize in pending without inFlightMeta */
+  inFlightMeta: TInFlightMetaReq<TData> | TInFlightMetaStream<TData> | null;
 }
 
 export interface TQueryEntrySuccessState<TArgs, TData> {
-    payload: {
-        status: "success";
-        args: TArgs;
-        data: TData;
-        error: null;
-        updatedAt: number;
-        patchState: TPatchState<TData> | null;
-        isStale: boolean;
-    };
-    inFlightMeta: TInFlightMetaStream<TData> | null;
+  payload: {
+    status: "success";
+    args: TArgs;
+    data: TData;
+    error: null;
+    updatedAt: number;
+    patchState: TPatchState<TData> | null;
+    isStale: boolean;
+  };
+  inFlightMeta: TInFlightMetaStream<TData> | null;
 }
 
 export interface TQueryEntryErrorState<TArgs> {
-    payload: {
-        status: "error";
-        args: TArgs;
-        data: null;
-        error: unknown;
-        updatedAt: null;
-        isStale: boolean;
-    };
-    inFlightMeta: null;
+  payload: {
+    status: "error";
+    args: TArgs;
+    data: null;
+    error: unknown;
+    updatedAt: null;
+    isStale: boolean;
+  };
+  inFlightMeta: null;
 }
 
 export interface TQueryEntryInvalidatingState<TArgs, TData> {
-    payload: {
-        status: "invalidating";
-        args: TArgs;
-        data: TData;
-        error: unknown;
-        updatedAt: number;
-        patchState: TPatchState<TData> | null;
-        isStale: boolean;
-    };
-    inFlightMeta: TInFlightMetaReq<TData> | TInFlightMetaStream<TData>;
+  payload: {
+    status: "invalidating";
+    args: TArgs;
+    data: TData;
+    error: unknown;
+    updatedAt: number;
+    patchState: TPatchState<TData> | null;
+    isStale: boolean;
+  };
+  inFlightMeta: TInFlightMetaReq<TData> | TInFlightMetaStream<TData>;
 }
 
 export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
-    payload: {
-        status: "invalidate-error";
-        args: TArgs;
-        data: TData;
-        error: unknown;
-        updatedAt: number;
-        patchState: TPatchState<TData> | null;
-        isStale: boolean;
-    };
-    inFlightMeta: null;
+  payload: {
+    status: "invalidate-error";
+    args: TArgs;
+    data: TData;
+    error: unknown;
+    updatedAt: number;
+    patchState: TPatchState<TData> | null;
+    isStale: boolean;
+  };
+  inFlightMeta: null;
 }
 
 /**
@@ -115,8 +106,8 @@ export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
  * produces a new record; the entry publishes it through
  * `IQueryCacheEntry.state$`.
  */
-export type TQueryEntryState<TArgs, TData> =
-    | TQueryEntryPendingState<TArgs, TData>
+export type TQueryEntryState<TArgs, TData>
+  = | TQueryEntryPendingState<TArgs, TData>
     | TQueryEntrySuccessState<TArgs, TData>
     | TQueryEntryErrorState<TArgs>
     | TQueryEntryInvalidatingState<TArgs, TData>
@@ -125,29 +116,29 @@ export type TQueryEntryState<TArgs, TData> =
 // ==================== Patch Types ====================
 
 export interface TPatchEntry {
-    forward: Patch[];
-    inverse: Patch[];
-    status: "pending" | "committed" | "aborted";
-    /**
-     * The Immer recipe the patch was created with. Replays — a rebase over
-     * fresh server data, the fold of a settled stack — re-run it on the data at
-     * hand instead of re-applying the recorded positional patches: a recipe that
-     * finds its target (`findIndex` + a `-1` guard) still lands on it after the
-     * list shifted, where the recorded paths would hit a neighbour. Absent for
-     * manually constructed entries; those replay via `forward` as before.
-     */
-    recipe?: (draft: any) => void;
+  forward: Patch[];
+  inverse: Patch[];
+  status: "pending" | "committed" | "aborted";
+  /**
+   * The Immer recipe the patch was created with. Replays — a rebase over
+   * fresh server data, the fold of a settled stack — re-run it on the data at
+   * hand instead of re-applying the recorded positional patches: a recipe that
+   * finds its target (`findIndex` + a `-1` guard) still lands on it after the
+   * list shifted, where the recorded paths would hit a neighbour. Absent for
+   * manually constructed entries; those replay via `forward` as before.
+   */
+  recipe?: (draft: any) => void;
 }
 
 export interface TPatchState<TData> {
-    originalData: TData;
-    patches: TPatchEntry[];
-    isConsistencyViolation: boolean;
+  originalData: TData;
+  patches: TPatchEntry[];
+  isConsistencyViolation: boolean;
 }
 
 export interface IPatchHandle {
-    commit(): void;
-    abort(): void;
+  commit(): void;
+  abort(): void;
 }
 
 // ==================== Clutch Types ====================
@@ -197,8 +188,8 @@ export type TInFlightPolicy = "cancel" | "trail" | "join";
 
 /** Options of `invalidate()` on a resource, a clutch and a cache entry. */
 export interface TInvalidateOptions {
-    /** Overrides the resource's `invalidateInFlight` for this call. */
-    inFlight?: TInFlightPolicy;
+  /** Overrides the resource's `invalidateInFlight` for this call. */
+  inFlight?: TInFlightPolicy;
 }
 
 // ==================== Retention Time ====================

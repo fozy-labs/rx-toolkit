@@ -1,7 +1,7 @@
-import { SignalOptions, SignalOptionsOrKey } from "./SignalOptions";
+import type { SignalOptions, SignalOptionsOrKey } from "./SignalOptions";
 
 export function normalizeSignalOptions<T>(options?: SignalOptionsOrKey<T>): SignalOptions<T> {
-    if (!options) return {};
-    if (typeof options === "string") return { key: options };
-    return options;
+  if (!options) return {};
+  if (typeof options === "string") return { key: options };
+  return options;
 }

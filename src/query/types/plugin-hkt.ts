@@ -17,33 +17,33 @@ import type { IPlugin } from "./api";
  * ```
  */
 export interface IPluginHKT {
-    /** @phantom — substituted with the resource/command TArgs at application site */
-    readonly _TArgs: unknown;
-    /** @phantom — substituted with the resource/command TData at application site */
-    readonly _TData: unknown;
-    /** @phantom — substituted with the api's TError at application site */
-    readonly _TError: unknown;
+  /** @phantom — substituted with the resource/command TArgs at application site */
+  readonly _TArgs: unknown;
+  /** @phantom — substituted with the resource/command TData at application site */
+  readonly _TData: unknown;
+  /** @phantom — substituted with the api's TError at application site */
+  readonly _TError: unknown;
 
-    /** Override in subinterfaces to declare resource augmentation shape. */
-    // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
-    readonly resourceType: {};
-    /** Override in subinterfaces to declare command augmentation shape. */
-    // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
-    readonly commandType: {};
-    /**
-     * Override in subinterfaces to declare *additional* augmentation for projection
-     * resources (on top of `resourceType`, which projection resources receive too).
-     * `_TData` is the projection item array type (`TItem[]`).
-     */
-    // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
-    readonly projectionResourceType: {};
-    /**
-     * Override in subinterfaces to declare members added to the `api` itself
-     * (the result of `augmentApi`). Only `_TError` is substituted here — the
-     * api's error type; `_TArgs` / `_TData` stay `unknown`.
-     */
-    // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
-    readonly apiType: {};
+  /** Override in subinterfaces to declare resource augmentation shape. */
+  // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
+  readonly resourceType: {};
+  /** Override in subinterfaces to declare command augmentation shape. */
+  // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
+  readonly commandType: {};
+  /**
+   * Override in subinterfaces to declare *additional* augmentation for projection
+   * resources (on top of `resourceType`, which projection resources receive too).
+   * `_TData` is the projection item array type (`TItem[]`).
+   */
+  // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
+  readonly projectionResourceType: {};
+  /**
+   * Override in subinterfaces to declare members added to the `api` itself
+   * (the result of `augmentApi`). Only `_TError` is substituted here — the
+   * api's error type; `_TArgs` / `_TData` stay `unknown`.
+   */
+  // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
+  readonly apiType: {};
 }
 
 // ==================== HKT Application ====================
@@ -56,25 +56,25 @@ export interface IPluginHKT {
  * intersection resolves to the merged type, the phantom parameters become concrete.
  */
 type ApplyPluginResourceHKT<F extends IPluginHKT, TArgs, TData, TError> = (F & {
-    readonly _TArgs: TArgs;
-    readonly _TData: TData;
-    readonly _TError: TError;
+  readonly _TArgs: TArgs;
+  readonly _TData: TData;
+  readonly _TError: TError;
 })["resourceType"];
 
 type ApplyPluginCommandHKT<F extends IPluginHKT, TArgs, TData, TError> = (F & {
-    readonly _TArgs: TArgs;
-    readonly _TData: TData;
-    readonly _TError: TError;
+  readonly _TArgs: TArgs;
+  readonly _TData: TData;
+  readonly _TError: TError;
 })["commandType"];
 
 type ApplyPluginProjectionResourceHKT<F extends IPluginHKT, TArgs, TData, TError> = (F & {
-    readonly _TArgs: TArgs;
-    readonly _TData: TData;
-    readonly _TError: TError;
+  readonly _TArgs: TArgs;
+  readonly _TData: TData;
+  readonly _TError: TError;
 })["projectionResourceType"];
 
 type ApplyPluginApiHKT<F extends IPluginHKT, TError> = (F & {
-    readonly _TError: TError;
+  readonly _TError: TError;
 })["apiType"];
 
 // ==================== Plugin Augment Extraction ====================
@@ -86,24 +86,24 @@ type ApplyPluginApiHKT<F extends IPluginHKT, TError> = (F & {
  * Uses bounded `infer H extends IPluginHKT` to reject `undefined` from optional `_hkt`.
  */
 type ExtractResourceAugment<P, TArgs, TData, TError> = P extends { readonly _hkt: infer H extends IPluginHKT }
-    ? ApplyPluginResourceHKT<H, TArgs, TData, TError>
-    : // eslint-disable-next-line ts/no-empty-object-type
-      {};
+  ? ApplyPluginResourceHKT<H, TArgs, TData, TError>
+  : // eslint-disable-next-line ts/no-empty-object-type
+  {};
 
 type ExtractCommandAugment<P, TArgs, TData, TError> = P extends { readonly _hkt: infer H extends IPluginHKT }
-    ? ApplyPluginCommandHKT<H, TArgs, TData, TError>
-    : // eslint-disable-next-line ts/no-empty-object-type
-      {};
+  ? ApplyPluginCommandHKT<H, TArgs, TData, TError>
+  : // eslint-disable-next-line ts/no-empty-object-type
+  {};
 
 type ExtractProjectionResourceAugment<P, TArgs, TData, TError> = P extends { readonly _hkt: infer H extends IPluginHKT }
-    ? ApplyPluginProjectionResourceHKT<H, TArgs, TData, TError>
-    : // eslint-disable-next-line ts/no-empty-object-type
-      {};
+  ? ApplyPluginProjectionResourceHKT<H, TArgs, TData, TError>
+  : // eslint-disable-next-line ts/no-empty-object-type
+  {};
 
 type ExtractApiAugment<P, TError> = P extends { readonly _hkt: infer H extends IPluginHKT }
-    ? ApplyPluginApiHKT<H, TError>
-    : // eslint-disable-next-line ts/no-empty-object-type
-      {};
+  ? ApplyPluginApiHKT<H, TError>
+  : // eslint-disable-next-line ts/no-empty-object-type
+  {};
 
 // ==================== Multi-Plugin Combination ====================
 
@@ -118,17 +118,17 @@ type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) exten
  * - `readonly IPlugin[]` (default) → `{}` (no augmentation)
  */
 export type TCombinePluginResourceAugments<
-    TPlugins extends readonly IPlugin[],
-    TArgs,
-    TData,
-    TError = unknown,
+  TPlugins extends readonly IPlugin[],
+  TArgs,
+  TData,
+  TError = unknown,
 > = UnionToIntersection<ExtractResourceAugment<TPlugins[number], TArgs, TData, TError>>;
 
 export type TCombinePluginCommandAugments<
-    TPlugins extends readonly IPlugin[],
-    TArgs,
-    TData,
-    TError = unknown,
+  TPlugins extends readonly IPlugin[],
+  TArgs,
+  TData,
+  TError = unknown,
 > = UnionToIntersection<ExtractCommandAugment<TPlugins[number], TArgs, TData, TError>>;
 
 /**
@@ -137,10 +137,10 @@ export type TCombinePluginCommandAugments<
  * `TData` is the projection item array type (`TItem[]`).
  */
 export type TCombinePluginProjectionResourceAugments<
-    TPlugins extends readonly IPlugin[],
-    TArgs,
-    TData,
-    TError = unknown,
+  TPlugins extends readonly IPlugin[],
+  TArgs,
+  TData,
+  TError = unknown,
 > = UnionToIntersection<ExtractProjectionResourceAugment<TPlugins[number], TArgs, TData, TError>>;
 
 /**
@@ -148,21 +148,21 @@ export type TCombinePluginProjectionResourceAugments<
  * (their `apiType` slots). `{}` when no plugin declares any.
  */
 export type TCombinePluginApiAugments<TPlugins extends readonly IPlugin[], TError = unknown> = UnionToIntersection<
-    ExtractApiAugment<TPlugins[number], TError>
+  ExtractApiAugment<TPlugins[number], TError>
 >;
 
 // ==================== Exports ====================
 
 export type {
-    ApplyPluginResourceHKT,
-    ApplyPluginCommandHKT,
-    ApplyPluginProjectionResourceHKT,
-    ApplyPluginApiHKT,
-    ExtractResourceAugment,
-    ExtractCommandAugment,
-    ExtractProjectionResourceAugment,
-    ExtractApiAugment,
-    UnionToIntersection,
+  ApplyPluginApiHKT,
+  ApplyPluginCommandHKT,
+  ApplyPluginProjectionResourceHKT,
+  ApplyPluginResourceHKT,
+  ExtractApiAugment,
+  ExtractCommandAugment,
+  ExtractProjectionResourceAugment,
+  ExtractResourceAugment,
+  UnionToIntersection,
 };
 
 // ==================== Deprecated Aliases ====================
@@ -178,10 +178,10 @@ export type PluginHKT = IPluginHKT;
  * convention). Will be removed in 0.14.0.
  */
 export type CombinePluginResourceAugments<
-    TPlugins extends readonly IPlugin[],
-    TArgs,
-    TData,
-    TError = unknown,
+  TPlugins extends readonly IPlugin[],
+  TArgs,
+  TData,
+  TError = unknown,
 > = TCombinePluginResourceAugments<TPlugins, TArgs, TData, TError>;
 
 /**
@@ -189,10 +189,10 @@ export type CombinePluginResourceAugments<
  * convention). Will be removed in 0.14.0.
  */
 export type CombinePluginCommandAugments<
-    TPlugins extends readonly IPlugin[],
-    TArgs,
-    TData,
-    TError = unknown,
+  TPlugins extends readonly IPlugin[],
+  TArgs,
+  TData,
+  TError = unknown,
 > = TCombinePluginCommandAugments<TPlugins, TArgs, TData, TError>;
 
 /**
@@ -200,8 +200,8 @@ export type CombinePluginCommandAugments<
  * (type-prefix convention). Will be removed in 0.14.0.
  */
 export type CombinePluginProjectionResourceAugments<
-    TPlugins extends readonly IPlugin[],
-    TArgs,
-    TData,
-    TError = unknown,
+  TPlugins extends readonly IPlugin[],
+  TArgs,
+  TData,
+  TError = unknown,
 > = TCombinePluginProjectionResourceAugments<TPlugins, TArgs, TData, TError>;

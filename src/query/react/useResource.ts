@@ -1,6 +1,6 @@
-import type { IResource, TArgsOrVoidOrSkip, TResourceClutchState } from "@/query/types";
-
 import { useResourceClutch, useResourceClutchState } from "./useResourceClutch";
+
+import type { IResource, TArgsOrVoidOrSkip, TResourceClutchState } from "@/query/types";
 
 /**
  * Observe a resource for the given args and re-render on every state change.
@@ -20,10 +20,10 @@ import { useResourceClutch, useResourceClutchState } from "./useResourceClutch";
  * @returns The live resource clutch state.
  */
 export function useResource<TArgs, TData, TError = unknown>(
-    resource: IResource<TArgs, TData, TError>,
-    args: TArgsOrVoidOrSkip<TArgs>,
+  resource: IResource<TArgs, TData, TError>,
+  args: TArgsOrVoidOrSkip<TArgs>,
 ): TResourceClutchState<TArgs, TData, TError> {
-    const clutch = useResourceClutch(resource, args);
+  const clutch = useResourceClutch(resource, args);
 
-    return useResourceClutchState(clutch);
+  return useResourceClutchState(clutch);
 }

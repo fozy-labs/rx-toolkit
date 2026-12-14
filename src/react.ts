@@ -4,6 +4,6 @@
  * needed only for this module.
  */
 export * from "./common/react";
-export * from "./signals/react";
-export * from "./query/react";
 export * from "./form/react";
+export * from "./query/react";
+export * from "./signals/react";

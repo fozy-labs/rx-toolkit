@@ -13,8 +13,8 @@ export type SubmitStatus = "idle" | "invalid" | "submitting" | "error" | "succes
 
 /** Options of `initialize()`. `keepDirtyLists` defaults to `keepDirtyValues`. */
 export interface InitializeOptions {
-    keepDirtyValues?: boolean;
-    keepDirtyLists?: boolean;
+  keepDirtyValues?: boolean;
+  keepDirtyLists?: boolean;
 }
 
 // ==================== Schema ====================

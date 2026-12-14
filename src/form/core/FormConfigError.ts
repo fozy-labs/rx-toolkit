@@ -7,13 +7,13 @@
  * `"<path>: <detail>"`, or just `"<detail>"` for the definition itself.
  */
 export class FormConfigError extends Error {
-    override readonly name = "FormConfigError";
-    readonly path: string;
-    readonly detail: string;
+  override readonly name = "FormConfigError";
+  readonly path: string;
+  readonly detail: string;
 
-    constructor(path: string, detail: string) {
-        super(path ? `${path}: ${detail}` : detail);
-        this.path = path;
-        this.detail = detail;
-    }
+  constructor(path: string, detail: string) {
+    super(path ? `${path}: ${detail}` : detail);
+    this.path = path;
+    this.detail = detail;
+  }
 }

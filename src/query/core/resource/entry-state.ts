@@ -1,11 +1,11 @@
-import type {
-    TQueryEntryState,
-    TResourceEntryIdleState,
-    TResourceEntryPendingNoneState,
-    TResourceEntryState,
-} from "@/query/types";
-
 import { errorSlotOf } from "../machine/machine-helpers";
+
+import type {
+  TQueryEntryState,
+  TResourceEntryIdleState,
+  TResourceEntryPendingNoneState,
+  TResourceEntryState,
+} from "@/query/types";
 
 // ==================== Entry rows of the state matrix ====================
 //
@@ -22,19 +22,19 @@ import { errorSlotOf } from "../machine/machine-helpers";
 
 /** Row 1 — no cache entry for these arguments. Carries no arguments of its own. */
 export const IDLE_ENTRY_STATE: TResourceEntryIdleState = {
-    status: "idle",
-    dataSource: "none",
-    data: null,
-    dataArgs: null,
-    updatedAt: null,
-    args: null,
-    error: null,
-    hasData: false,
-    hasError: false,
-    isPending: false,
-    isInitialLoading: false,
-    isSwitching: false,
-    isInvalidating: false,
+  status: "idle",
+  dataSource: "none",
+  data: null,
+  dataArgs: null,
+  updatedAt: null,
+  args: null,
+  error: null,
+  hasData: false,
+  hasError: false,
+  isPending: false,
+  isInitialLoading: false,
+  isSwitching: false,
+  isInvalidating: false,
 };
 
 /**
@@ -46,23 +46,23 @@ export const IDLE_ENTRY_STATE: TResourceEntryIdleState = {
  * in exactly this state.
  */
 export function buildPendingEntryState<TArgs, TError>(
-    args: TArgs,
-    error: unknown,
+  args: TArgs,
+  error: unknown,
 ): TResourceEntryPendingNoneState<TArgs, TError> {
-    return {
-        status: "pending",
-        dataSource: "none",
-        data: null,
-        dataArgs: null,
-        updatedAt: null,
-        args,
-        hasData: false,
-        ...errorSlotOf<TError>(error),
-        isPending: true,
-        isInitialLoading: true,
-        isSwitching: false,
-        isInvalidating: false,
-    };
+  return {
+    status: "pending",
+    dataSource: "none",
+    data: null,
+    dataArgs: null,
+    updatedAt: null,
+    args,
+    hasData: false,
+    ...errorSlotOf<TError>(error),
+    isPending: true,
+    isInitialLoading: true,
+    isSwitching: false,
+    isInvalidating: false,
+  };
 }
 
 /**
@@ -77,93 +77,93 @@ export function buildPendingEntryState<TArgs, TError>(
  * args, `getState` on an absent entry) use {@link IDLE_ENTRY_STATE} instead.
  */
 export function buildEntryState<TArgs, TData, TError>(
-    args: TArgs,
-    entryState: TQueryEntryState<TArgs, TData>,
+  args: TArgs,
+  entryState: TQueryEntryState<TArgs, TData>,
 ): Exclude<TResourceEntryState<TArgs, TData, TError>, TResourceEntryIdleState> {
-    switch (entryState.status) {
-        // Rows 2 / 10.
-        case "pending":
-            return buildPendingEntryState<TArgs, TError>(args, entryState.error);
+  switch (entryState.status) {
+    // Rows 2 / 10.
+    case "pending":
+      return buildPendingEntryState<TArgs, TError>(args, entryState.error);
 
-        // Row 5 — fresh data of these arguments.
-        case "success":
-            return {
-                status: "success",
-                dataSource: "current",
-                data: entryState.data,
-                dataArgs: entryState.args,
-                updatedAt: entryState.updatedAt,
-                args,
-                error: null,
-                hasData: true,
-                hasError: false,
-                isPending: false,
-                isInitialLoading: false,
-                isSwitching: false,
-                isInvalidating: false,
-            };
+      // Row 5 — fresh data of these arguments.
+    case "success":
+      return {
+        status: "success",
+        dataSource: "current",
+        data: entryState.data,
+        dataArgs: entryState.args,
+        updatedAt: entryState.updatedAt,
+        args,
+        error: null,
+        hasData: true,
+        hasError: false,
+        isPending: false,
+        isInitialLoading: false,
+        isSwitching: false,
+        isInvalidating: false,
+      };
 
-        // Rows 6 / 12 — re-queried behind its own data; a non-null `error` is
-        // the failure this run retries.
-        case "invalidating":
-            return {
-                status: "pending",
-                dataSource: "current",
-                data: entryState.data,
-                dataArgs: entryState.args,
-                updatedAt: entryState.updatedAt,
-                args,
-                hasData: true,
-                ...errorSlotOf<TError>(entryState.error),
-                isPending: true,
-                isInitialLoading: false,
-                isSwitching: false,
-                isInvalidating: true,
-            };
+      // Rows 6 / 12 — re-queried behind its own data; a non-null `error` is
+      // the failure this run retries.
+    case "invalidating":
+      return {
+        status: "pending",
+        dataSource: "current",
+        data: entryState.data,
+        dataArgs: entryState.args,
+        updatedAt: entryState.updatedAt,
+        args,
+        hasData: true,
+        ...errorSlotOf<TError>(entryState.error),
+        isPending: true,
+        isInitialLoading: false,
+        isSwitching: false,
+        isInvalidating: true,
+      };
 
-        // Row 9 — the re-query failed, the entry keeps its data.
-        case "invalidate-error":
-            return {
-                status: "error",
-                dataSource: "current",
-                data: entryState.data,
-                dataArgs: entryState.args,
-                updatedAt: entryState.updatedAt,
-                args,
-                hasData: true,
-                hasError: true,
-                // Sound per the mapError contract: an entry only ever holds
-                // errors already normalized to TError at the queryFn boundary.
-                error: entryState.error as TError,
-                isPending: false,
-                isInitialLoading: false,
-                isSwitching: false,
-                isInvalidating: false,
-            };
+      // Row 9 — the re-query failed, the entry keeps its data.
+    case "invalidate-error":
+      return {
+        status: "error",
+        dataSource: "current",
+        data: entryState.data,
+        dataArgs: entryState.args,
+        updatedAt: entryState.updatedAt,
+        args,
+        hasData: true,
+        hasError: true,
+        // Sound per the mapError contract: an entry only ever holds
+        // errors already normalized to TError at the queryFn boundary.
+        error: entryState.error as TError,
+        isPending: false,
+        isInitialLoading: false,
+        isSwitching: false,
+        isInvalidating: false,
+      };
 
-        // Row 7 — the load failed with nothing to show.
-        case "error":
-            return {
-                status: "error",
-                dataSource: "none",
-                data: null,
-                dataArgs: null,
-                updatedAt: null,
-                args,
-                hasData: false,
-                hasError: true,
-                // Sound per the mapError contract (see the invalidate-error branch).
-                error: entryState.error as TError,
-                isPending: false,
-                isInitialLoading: false,
-                isSwitching: false,
-                isInvalidating: false,
-            };
+      // Row 7 — the load failed with nothing to show.
+    case "error":
+      return {
+        status: "error",
+        dataSource: "none",
+        data: null,
+        dataArgs: null,
+        updatedAt: null,
+        args,
+        hasData: false,
+        hasError: true,
+        // Sound per the mapError contract (see the invalidate-error branch).
+        error: entryState.error as TError,
+        isPending: false,
+        isInitialLoading: false,
+        isSwitching: false,
+        isInvalidating: false,
+      };
 
-        default: {
-            // Exhaustive: every entry status is mapped above.
-            const unhandled: never = entryState;
-            return unhandled;
-        }
+    default: {
+      // Exhaustive: every entry status is mapped above.
+      const unhandled: never = entryState;
+      return unhandled;
     }
+  }
 }

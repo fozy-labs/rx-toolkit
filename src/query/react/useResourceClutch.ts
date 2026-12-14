@@ -1,15 +1,16 @@
 import React from "react";
 
 import { useIsomorphicLayoutEffect } from "@/common/react";
-import type { IResource, IResourceClutch, TArgsOrKeyed, TArgsOrVoidOrSkip, TResourceClutchState } from "@/query/types";
 import { useSignalWithServerSnapshot } from "@/signals/react/useSignalWithServerSnapshot";
 
 import { SKIP } from "../constants";
 import { ResourceClutch } from "../core/resource";
 
+import type { IResource, IResourceClutch, TArgsOrKeyed, TArgsOrVoidOrSkip, TResourceClutchState } from "@/query/types";
+
 interface Committed<TArgs, TData, TError> {
-    resource: IResource<TArgs, TData, TError>;
-    clutch: IResourceClutch<TArgs, TData, TError>;
+  resource: IResource<TArgs, TData, TError>;
+  clutch: IResourceClutch<TArgs, TData, TError>;
 }
 
 /**
@@ -35,38 +36,38 @@ interface Committed<TArgs, TData, TError> {
  * suspending hook starts it itself (see `useSuspenseResource`).
  */
 export function useResourceClutch<TArgs, TData, TError>(
-    resource: IResource<TArgs, TData, TError>,
-    args: TArgsOrVoidOrSkip<TArgs>,
+  resource: IResource<TArgs, TData, TError>,
+  args: TArgsOrVoidOrSkip<TArgs>,
 ): IResourceClutch<TArgs, TData, TError> {
-    const key = args === SKIP ? SKIP : resource.serialize(args as TArgsOrKeyed<TArgs>);
-    const committedRef = React.useRef<Committed<TArgs, TData, TError> | null>(null);
+  const key = args === SKIP ? SKIP : resource.serialize(args as TArgsOrKeyed<TArgs>);
+  const committedRef = React.useRef<Committed<TArgs, TData, TError> | null>(null);
 
-    // Keyed by the serialized args, not their identity: an inline `{ id }`
-    // literal is a new object every render but the same clutch.
-    const clutch = React.useMemo(() => {
-        const next = resource.createClutch();
-        const committed = committedRef.current;
+  // Keyed by the serialized args, not their identity: an inline `{ id }`
+  // literal is a new object every render but the same clutch.
+  const clutch = React.useMemo(() => {
+    const next = resource.createClutch();
+    const committed = committedRef.current;
 
-        if (committed !== null && committed.resource === resource) {
-            next.adoptPrevious(committed.clutch);
-        }
+    if (committed !== null && committed.resource === resource) {
+      next.adoptPrevious(committed.clutch);
+    }
 
-        // `markPending` reports `status: "pending"` instead of `idle` while the
-        // clutch waits for its start — over the adopted data when there is any
-        // (`dataSource: "previous"`), with nothing to show otherwise.
-        next.switch(args, { markPending: true });
+    // `markPending` reports `status: "pending"` instead of `idle` while the
+    // clutch waits for its start — over the adopted data when there is any
+    // (`dataSource: "previous"`), with nothing to show otherwise.
+    next.switch(args, { markPending: true });
 
-        return next;
-        // `args` is represented by `key`.
-    }, [resource, key]);
+    return next;
+    // `args` is represented by `key`.
+  }, [resource, key]);
 
-    useIsomorphicLayoutEffect(() => {
-        committedRef.current = { resource, clutch };
-        // Idempotent: a no-op for a clutch already started by a Suspense wait.
-        clutch.start();
-    }, [resource, clutch]);
+  useIsomorphicLayoutEffect(() => {
+    committedRef.current = { resource, clutch };
+    // Idempotent: a no-op for a clutch already started by a Suspense wait.
+    clutch.start();
+  }, [resource, clutch]);
 
-    return clutch;
+  return clutch;
 }
 
 /**
@@ -76,9 +77,9 @@ export function useResourceClutch<TArgs, TData, TError>(
  * as it is, and so does the hydration render (`_serverState$`) to match it.
  */
 export function useResourceClutchState<TArgs, TData, TError>(
-    clutch: IResourceClutch<TArgs, TData, TError>,
+  clutch: IResourceClutch<TArgs, TData, TError>,
 ): TResourceClutchState<TArgs, TData, TError> {
-    const serverState$ = clutch instanceof ResourceClutch ? clutch._serverState$ : clutch.state$;
+  const serverState$ = clutch instanceof ResourceClutch ? clutch._serverState$ : clutch.state$;
 
-    return useSignalWithServerSnapshot(clutch.state$, serverState$);
+  return useSignalWithServerSnapshot(clutch.state$, serverState$);
 }

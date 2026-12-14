@@ -10,16 +10,16 @@ import type { TTriggerPromise, TTriggerResult } from "@/query/types";
  * `Command.execute` promise.
  */
 export function wrapTrigger<TData, TError = unknown>(promise: Promise<TData>): TTriggerPromise<TData, TError> {
-    const wrapped = promise.then(
-        (data): TTriggerResult<TData, TError> => ({ status: "success", data }),
-        // Sound per the mapError contract: every rejection of Command.execute's
-        // promise is normalized to TError before reaching here — queryFn failures
-        // at the entry's error boundary, entry-removal and pre-entry sync throws at
-        // their escape points inside Command / QueryCacheEntry.
-        (error: unknown): TTriggerResult<TData, TError> => ({ status: "error", error: error as TError }),
-    ) as TTriggerPromise<TData, TError>;
+  const wrapped = promise.then(
+    (data): TTriggerResult<TData, TError> => ({ status: "success", data }),
+    // Sound per the mapError contract: every rejection of Command.execute's
+    // promise is normalized to TError before reaching here — queryFn failures
+    // at the entry's error boundary, entry-removal and pre-entry sync throws at
+    // their escape points inside Command / QueryCacheEntry.
+    (error: unknown): TTriggerResult<TData, TError> => ({ status: "error", error: error as TError }),
+  ) as TTriggerPromise<TData, TError>;
 
-    wrapped.unwrap = () => promise;
+  wrapped.unwrap = () => promise;
 
-    return wrapped;
+  return wrapped;
 }

@@ -1,25 +1,25 @@
 import { useDebouncedValue } from "@/common/react/useDebouncedValue";
-import type { UseDebouncedValueResult } from "@/common/react/useDebouncedValue";
 import { SKIP } from "@/query/constants";
 import { stableStringify } from "@/query/lib/stableStringify";
 import { isKeyed } from "@/query/lib/toKeyed";
-import type { TArgsOrKeyed } from "@/query/types/common";
+
+import type { UseDebouncedValueResult } from "@/common/react/useDebouncedValue";
 
 export type UseDebouncedArgsOptions = { delay: number };
 
 function keyOf(value: unknown): string | typeof SKIP {
-    if (value === SKIP) return SKIP;
+  if (value === SKIP) return SKIP;
 
-    const args = value as TArgsOrKeyed<unknown>;
-    return isKeyed(args) ? args.key : stableStringify(value);
+  const args = value;
+  return isKeyed(args) ? args.key : stableStringify(value);
 }
 
 function equals(a: unknown, b: unknown): boolean {
-    return keyOf(a) === keyOf(b);
+  return keyOf(a) === keyOf(b);
 }
 
 function immediate(value: unknown): boolean {
-    return value === SKIP;
+  return value === SKIP;
 }
 
 /**
@@ -32,5 +32,5 @@ function immediate(value: unknown): boolean {
  * @returns The applied arguments, debounce status, and a function to apply the latest arguments immediately.
  */
 export function useDebouncedArgs<TArgs>(args: TArgs, options: UseDebouncedArgsOptions): UseDebouncedValueResult<TArgs> {
-    return useDebouncedValue(args, { delay: options.delay, equals, immediate });
+  return useDebouncedValue(args, { delay: options.delay, equals, immediate });
 }

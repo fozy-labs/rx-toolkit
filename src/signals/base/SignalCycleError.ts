@@ -6,11 +6,11 @@
  * other's sources) is reported with an empty `chain` and its own message.
  */
 export class SignalCycleError extends Error {
-    readonly chain: readonly string[];
+  readonly chain: readonly string[];
 
-    constructor(chain: readonly string[], message?: string) {
-        super(message ?? `Cycle detected in computed signals: ${chain.join(" → ")}`);
-        this.name = "SignalCycleError";
-        this.chain = chain;
-    }
+  constructor(chain: readonly string[], message?: string) {
+    super(message ?? `Cycle detected in computed signals: ${chain.join(" → ")}`);
+    this.name = "SignalCycleError";
+    this.chain = chain;
+  }
 }

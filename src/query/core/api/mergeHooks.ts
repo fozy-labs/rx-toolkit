@@ -18,24 +18,24 @@ type TLifecycleHook<TArgs, TCtx> = (args: TArgs, ctx: TCtx) => void | Promise<vo
  * deprecated public `composeHooks`.
  */
 export function combineHooks<TArgs, TCtx>(
-    hooks: ReadonlyArray<TLifecycleHook<TArgs, TCtx>>,
+  hooks: ReadonlyArray<TLifecycleHook<TArgs, TCtx>>,
 ): TLifecycleHook<TArgs, TCtx> | undefined {
-    if (hooks.length === 0) return undefined;
-    if (hooks.length === 1) return hooks[0];
+  if (hooks.length === 0) return undefined;
+  if (hooks.length === 1) return hooks[0];
 
-    const present = [...hooks];
+  const present = [...hooks];
 
-    return (args, ctx) => {
-        const run = (hook: TLifecycleHook<TArgs, TCtx>): Promise<unknown> => {
-            try {
-                return Promise.resolve(hook(args, ctx)).catch(() => undefined);
-            } catch {
-                return Promise.resolve();
-            }
-        };
-
-        return Promise.all(present.map(run)).then(() => undefined);
+  return (args, ctx) => {
+    const run = (hook: TLifecycleHook<TArgs, TCtx>): Promise<unknown> => {
+      try {
+        return Promise.resolve(hook(args, ctx)).catch(() => undefined);
+      } catch {
+        return Promise.resolve();
+      }
     };
+
+    return Promise.all(present.map(run)).then(() => undefined);
+  };
 }
 
 /**
@@ -49,21 +49,21 @@ export function combineHooks<TArgs, TCtx>(
  * resource/command-level one. Not part of the public barrel.
  */
 export function mergeHooks<TArgs, TCtx>(
-    ...options: Array<TLifecycleHookOption<TLifecycleHook<TArgs, TCtx>> | undefined>
+  ...options: Array<TLifecycleHookOption<TLifecycleHook<TArgs, TCtx>> | undefined>
 ): TLifecycleHook<TArgs, TCtx> | undefined {
-    const flattened: Array<TLifecycleHook<TArgs, TCtx>> = [];
+  const flattened: Array<TLifecycleHook<TArgs, TCtx>> = [];
 
-    for (const option of options) {
-        if (!option) continue;
+  for (const option of options) {
+    if (!option) continue;
 
-        if (Array.isArray(option)) {
-            for (const hook of option) {
-                if (hook) flattened.push(hook);
-            }
-        } else {
-            flattened.push(option);
-        }
+    if (Array.isArray(option)) {
+      for (const hook of option) {
+        if (hook) flattened.push(hook);
+      }
+    } else {
+      flattened.push(option);
     }
+  }
 
-    return combineHooks(flattened);
+  return combineHooks(flattened);
 }

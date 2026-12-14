@@ -4,13 +4,13 @@
  * ids the projection entry asked for.
  */
 export class ProjectionItemMissingError extends Error {
-    override readonly name = "ProjectionItemMissingError";
+  override readonly name = "ProjectionItemMissingError";
 
-    /** The requested ids that no parsed item matched. */
-    readonly ids: readonly unknown[];
+  /** The requested ids that no parsed item matched. */
+  readonly ids: readonly unknown[];
 
-    constructor(ids: readonly unknown[], serializedIds: readonly string[]) {
-        super(`Projection response is missing items for ids: ${serializedIds.join(", ")}`);
-        this.ids = ids;
-    }
+  constructor(ids: readonly unknown[], serializedIds: readonly string[]) {
+    super(`Projection response is missing items for ids: ${serializedIds.join(", ")}`);
+    this.ids = ids;
+  }
 }

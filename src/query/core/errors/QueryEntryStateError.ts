@@ -3,9 +3,9 @@
  * (e.g. createPatch on a state without data, finishPatch without patchState).
  */
 export class QueryEntryStateError extends Error {
-    override readonly name = "QueryEntryStateError";
+  override readonly name = "QueryEntryStateError";
 
-    constructor(method: string, detail: string) {
-        super(`QueryCacheEntry.${method}(): ${detail}`);
-    }
+  constructor(method: string, detail: string) {
+    super(`QueryCacheEntry.${method}(): ${detail}`);
+  }
 }

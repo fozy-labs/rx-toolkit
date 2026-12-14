@@ -1,24 +1,19 @@
+import { processAllSettledPatches, processPatchState, replayPatchEntries } from "../patcher";
+
+import type { TPatchResult } from "../patcher";
 import type { TErrorSlot, TPatchEntry, TPatchState, TQueryEntryInvalidateErrorState, TQueryEntryInvalidatingState, TQueryEntryPendingState, TQueryEntryState, TQueryEntrySuccessState } from "@/query/types";
-
-
-
-import { processAllSettledPatches, processPatchState, replayPatchEntries, type TPatchResult } from "../patcher";
-
-
-
-
 
 // ==================== Initial states ====================
 
 export function pendingEntryPayload<TArgs, TData>(args: TArgs): TQueryEntryPendingState<TArgs, TData>["payload"] {
-    return {
-        status: "pending",
-        args,
-        data: null,
-        error: null,
-        updatedAt: null,
-        isStale: false,
-    };
+  return {
+    status: "pending",
+    args,
+    data: null,
+    error: null,
+    updatedAt: null,
+    isStale: false,
+  };
 }
 
 /**
@@ -28,25 +23,25 @@ export function pendingEntryPayload<TArgs, TData>(args: TArgs): TQueryEntryPendi
  * `isInvalidated` entry option).
  */
 export function snapshotEntryState<TArgs, TData>(snapshot: {
-    args: TArgs;
-    data: TData;
-    updatedAt: number;
+  args: TArgs;
+  data: TData;
+  updatedAt: number;
 }): TQueryEntrySuccessState<TArgs, TData> {
-    return {
-        status: "success",
-        args: snapshot.args,
-        data: snapshot.data,
-        error: null,
-        updatedAt: snapshot.updatedAt,
-        patchState: null,
-    };
+  return {
+    status: "success",
+    args: snapshot.args,
+    data: snapshot.data,
+    error: null,
+    updatedAt: snapshot.updatedAt,
+    patchState: null,
+  };
 }
 
 // ==================== State predicates ====================
 
 // States that carry data and support patching
-export type TDataState<TArgs, TData> =
-    | TQueryEntrySuccessState<TArgs, TData>
+export type TDataState<TArgs, TData>
+  = | TQueryEntrySuccessState<TArgs, TData>
     | TQueryEntryInvalidatingState<TArgs, TData>
     | TQueryEntryInvalidateErrorState<TArgs, TData>;
 
@@ -55,12 +50,12 @@ export type TDataStatus = TDataState<unknown, unknown>["status"];
 
 /** The single data-bearing state of a given status. */
 export type TDataStateOf<TArgs, TData, TStatus extends TDataStatus> = Extract<
-    TDataState<TArgs, TData>,
-    { status: TStatus }
+  TDataState<TArgs, TData>,
+  { status: TStatus }
 >;
 
 export function isDataState<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): state is TDataState<TArgs, TData> {
-    return state.status === "success" || state.status === "invalidating" || state.status === "invalidate-error";
+  return state.status === "success" || state.status === "invalidating" || state.status === "invalidate-error";
 }
 
 /**
@@ -73,70 +68,70 @@ export function isDataState<TArgs, TData>(state: TQueryEntryState<TArgs, TData>)
  * errors already normalized to `TError` at the queryFn boundary.
  */
 export function errorSlotOf<TError>(error: unknown): TErrorSlot<TError> {
-    return error !== null ? { hasError: true, error: error as TError } : { hasError: false, error: null };
+  return error !== null ? { hasError: true, error: error as TError } : { hasError: false, error: null };
 }
 
 export function buildDataState<TArgs, TData>(
-    status: TDataStatus,
-    base: TQueryEntryState<TArgs, TData>,
-    data: TData,
-    patchState: TPatchState<TData> | null,
-    updatedAt?: number,
+  status: TDataStatus,
+  base: TQueryEntryState<TArgs, TData>,
+  data: TData,
+  patchState: TPatchState<TData> | null,
+  updatedAt?: number,
 ): TDataState<TArgs, TData> {
-    const resolvedUpdatedAt = updatedAt ?? (isDataState(base) ? base.updatedAt : Date.now());
+  const resolvedUpdatedAt = updatedAt ?? (isDataState(base) ? base.updatedAt : Date.now());
 
-    switch (status) {
-        case "success": {
-            const state: TQueryEntrySuccessState<TArgs, TData> = {
-                status: "success",
-                args: base.args,
-                data,
-                error: null,
-                updatedAt: resolvedUpdatedAt,
-                patchState,
-            };
-            return state;
-        }
-        case "invalidating": {
-            // Patch operations rebuild the state in place: a retry in flight is
-            // `error !== null`, so rebuilding an invalidating state on top of an
-            // invalidating one must not lose the retried failure.
-            const state: TQueryEntryInvalidatingState<TArgs, TData> = {
-                status: "invalidating",
-                args: base.args,
-                data,
-                error: base.status === "invalidating" ? base.error : null,
-                updatedAt: resolvedUpdatedAt,
-                patchState,
-            };
-            return state;
-        }
-        case "invalidate-error": {
-            if (!isDataState(base)) {
-                throw new Error("Cannot build invalidate-error from non-data state");
-            }
-            const state: TQueryEntryInvalidateErrorState<TArgs, TData> = {
-                status: "invalidate-error",
-                args: base.args,
-                data,
-                error: base.error,
-                updatedAt: resolvedUpdatedAt,
-                patchState,
-            };
-            return state;
-        }
+  switch (status) {
+    case "success": {
+      const state: TQueryEntrySuccessState<TArgs, TData> = {
+        status: "success",
+        args: base.args,
+        data,
+        error: null,
+        updatedAt: resolvedUpdatedAt,
+        patchState,
+      };
+      return state;
     }
+    case "invalidating": {
+      // Patch operations rebuild the state in place: a retry in flight is
+      // `error !== null`, so rebuilding an invalidating state on top of an
+      // invalidating one must not lose the retried failure.
+      const state: TQueryEntryInvalidatingState<TArgs, TData> = {
+        status: "invalidating",
+        args: base.args,
+        data,
+        error: base.status === "invalidating" ? base.error : null,
+        updatedAt: resolvedUpdatedAt,
+        patchState,
+      };
+      return state;
+    }
+    case "invalidate-error": {
+      if (!isDataState(base)) {
+        throw new Error("Cannot build invalidate-error from non-data state");
+      }
+      const state: TQueryEntryInvalidateErrorState<TArgs, TData> = {
+        status: "invalidate-error",
+        args: base.args,
+        data,
+        error: base.error,
+        updatedAt: resolvedUpdatedAt,
+        patchState,
+      };
+      return state;
+    }
+  }
 }
 
 export function withDataState<TArgs, TData>(
-    currentState: TQueryEntryState<TArgs, TData>,
-    data: TData,
-    patchState: TPatchState<TData> | null,
+  currentState: TQueryEntryState<TArgs, TData>,
+  data: TData,
+  patchState: TPatchState<TData> | null,
 ): TDataState<TArgs, TData> {
-    if (!isDataState(currentState)) {
-        throw new Error("withDataState called on non-data state");
-    }
-    return buildDataState(currentState.status, currentState, data, patchState);
+  if (!isDataState(currentState)) {
+    throw new Error("withDataState called on non-data state");
+  }
+  return buildDataState(currentState.status, currentState, data, patchState);
 }
 
 /**
@@ -159,21 +154,21 @@ export function withDataState<TArgs, TData>(
  * fresh server answer.
  */
 export function consistencyViolation<TArgs, TData>(
-    currentState: TDataState<TArgs, TData>,
+  currentState: TDataState<TArgs, TData>,
 ): TQueryEntryInvalidatingState<TArgs, TData> {
-    return {
-        status: "invalidating",
-        args: currentState.args,
-        data: currentState.data,
-        // A retry in flight keeps the failure it retries (see buildDataState).
-        error: currentState.status === "invalidating" ? currentState.error : null,
-        updatedAt: currentState.updatedAt,
-        patchState: {
-            originalData: currentState.data,
-            patches: [],
-            isConsistencyViolation: true,
-        },
-    };
+  return {
+    status: "invalidating",
+    args: currentState.args,
+    data: currentState.data,
+    // A retry in flight keeps the failure it retries (see buildDataState).
+    error: currentState.status === "invalidating" ? currentState.error : null,
+    updatedAt: currentState.updatedAt,
+    patchState: {
+      originalData: currentState.data,
+      patches: [],
+      isConsistencyViolation: true,
+    },
+  };
 }
 
 /**
@@ -185,8 +180,8 @@ export function consistencyViolation<TArgs, TData>(
  * {@link TPatchState.isConsistencyViolation} raised, and it is up to the caller
  * to start another run.
  */
-export type TReplayOutcome<TArgs, TData, TStatus extends TDataStatus> =
-    | { ok: true; state: TDataStateOf<TArgs, TData, TStatus> }
+export type TReplayOutcome<TArgs, TData, TStatus extends TDataStatus>
+  = | { ok: true; state: TDataStateOf<TArgs, TData, TStatus> }
     | { ok: false; state: TQueryEntryInvalidatingState<TArgs, TData> };
 
 /**
@@ -206,23 +201,23 @@ export type TReplayOutcome<TArgs, TData, TStatus extends TDataStatus> =
  * {@link consistencyViolation} for what the entry looks like meanwhile.
  */
 export function replayPatches<TArgs, TData, TStatus extends TDataStatus>(
-    currentState: TDataState<TArgs, TData>,
-    targetStatus: TStatus,
-    baseData: TData,
-    patches: TPatchEntry[],
-    updatedAt?: number,
+  currentState: TDataState<TArgs, TData>,
+  targetStatus: TStatus,
+  baseData: TData,
+  patches: TPatchEntry[],
+  updatedAt?: number,
 ): TReplayOutcome<TArgs, TData, TStatus> {
-    const result = replayPatchEntries(
-        baseData,
-        patches.filter((patch) => patch.status === "pending"),
-    );
+  const result = replayPatchEntries(
+    baseData,
+    patches.filter((patch) => patch.status === "pending"),
+  );
 
-    if (!result.ok) return { ok: false, state: consistencyViolation(currentState) };
+  if (!result.ok) return { ok: false, state: consistencyViolation(currentState) };
 
-    // `buildDataState` constructs exactly `targetStatus`; its union return type
-    // cannot express that dependency on its own argument.
-    const state = buildDataState(targetStatus, currentState, result.data, result.patchState, updatedAt);
-    return { ok: true, state: state as TDataStateOf<TArgs, TData, TStatus> };
+  // `buildDataState` constructs exactly `targetStatus`; its union return type
+  // cannot express that dependency on its own argument.
+  const state = buildDataState(targetStatus, currentState, result.data, result.patchState, updatedAt);
+  return { ok: true, state: state as TDataStateOf<TArgs, TData, TStatus> };
 }
 
 /**
@@ -238,33 +233,33 @@ export type TSettleOutcome<TArgs, TData> = TReplayOutcome<TArgs, TData, TDataSta
  * answer (`replayPatches`) clears it.
  */
 function settled<TArgs, TData>(
-    currentState: TDataState<TArgs, TData>,
-    result: TPatchResult<TData>,
+  currentState: TDataState<TArgs, TData>,
+  result: TPatchResult<TData>,
 ): TSettleOutcome<TArgs, TData> {
-    if (!result.ok) return { ok: false, state: consistencyViolation(currentState) };
+  if (!result.ok) return { ok: false, state: consistencyViolation(currentState) };
 
-    const patchState: TPatchState<TData> | null = currentState.patchState?.isConsistencyViolation
-        ? {
-              originalData: result.patchState?.originalData ?? result.data,
-              patches: result.patchState?.patches ?? [],
-              isConsistencyViolation: true,
-          }
-        : result.patchState;
-    return { ok: true, state: withDataState(currentState, result.data, patchState) };
+  const patchState: TPatchState<TData> | null = currentState.patchState?.isConsistencyViolation
+    ? {
+      originalData: result.patchState?.originalData ?? result.data,
+      patches: result.patchState?.patches ?? [],
+      isConsistencyViolation: true,
+    }
+    : result.patchState;
+  return { ok: true, state: withDataState(currentState, result.data, patchState) };
 }
 
 export function processPatches<TArgs, TData>(
-    currentState: TDataState<TArgs, TData>,
-    patchState: TPatchState<TData>,
+  currentState: TDataState<TArgs, TData>,
+  patchState: TPatchState<TData>,
 ): TSettleOutcome<TArgs, TData> {
-    return settled(currentState, processPatchState(patchState));
+  return settled(currentState, processPatchState(patchState));
 }
 
 export function processAllPatches<TArgs, TData>(
-    currentState: TDataState<TArgs, TData>,
-    patchState: TPatchState<TData>,
+  currentState: TDataState<TArgs, TData>,
+  patchState: TPatchState<TData>,
 ): TSettleOutcome<TArgs, TData> {
-    return settled(currentState, processAllSettledPatches(patchState));
+  return settled(currentState, processAllSettledPatches(patchState));
 }
 
 /**
@@ -274,9 +269,9 @@ export function processAllPatches<TArgs, TData>(
  * data shown something other than a server answer until the next one lands.
  */
 export function confirmedData<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): { data: TData } | null {
-    if (!isDataState(state)) return null;
-    const patchState = state.patchState;
-    if (!patchState) return { data: state.data };
-    if (patchState.isConsistencyViolation) return null;
-    return { data: patchState.originalData };
+  if (!isDataState(state)) return null;
+  const patchState = state.patchState;
+  if (!patchState) return { data: state.data };
+  if (patchState.isConsistencyViolation) return null;
+  return { data: patchState.originalData };
 }

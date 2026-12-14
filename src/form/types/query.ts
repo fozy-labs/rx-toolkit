@@ -6,23 +6,23 @@ import type { ReadonlySignal } from "@/signals/types";
 // ==================== Instance ====================
 
 /** The state of a query node: the resource clutch state of the bound resource, `idle` before the first key. */
-export type QueryState<TBound> =
-    TBound extends TBoundResource<infer TArgs, infer TData, infer TError>
-        ? TResourceClutchState<TArgs, TData, TError>
-        : never;
+export type QueryState<TBound>
+  = TBound extends TBoundResource<infer TArgs, infer TData, infer TError>
+    ? TResourceClutchState<TArgs, TData, TError>
+    : never;
 
 /** A query node of the instance: `queries.<k>`. */
 export interface QueryNode<TBound = TBoundResource<any, any, any>> {
-    readonly state$: ReadonlySignal<QueryState<TBound>>;
-    /** The key has new args that have not reached the clutch yet. */
-    readonly isDebouncing$: ReadonlySignal<boolean>;
-    /** Resolves by the Suspense rule, or with `{ waitForDone: true }` once the node is not pending. */
-    readonly whenSettled: (options?: TClutchWhenSettledOptions) => Promise<void>;
+  readonly state$: ReadonlySignal<QueryState<TBound>>;
+  /** The key has new args that have not reached the clutch yet. */
+  readonly isDebouncing$: ReadonlySignal<boolean>;
+  /** Resolves by the Suspense rule, or with `{ waitForDone: true }` once the node is not pending. */
+  readonly whenSettled: (options?: TClutchWhenSettledOptions) => Promise<void>;
 }
 
 /** A query as a callback context sees it: no `whenSettled`, the state through `queries.<k>$`. */
 export interface QueryView {
-    readonly isDebouncing$: ReadonlySignal<boolean>;
+  readonly isDebouncing$: ReadonlySignal<boolean>;
 }
 
 /** `queries` of a node: the nodes and their `<k>$` aliases of `state$`. */
@@ -32,5 +32,5 @@ export type QueryNodes<Q> = { readonly [K in keyof Q]: QueryNode<Q[K]> } & Query
 export type QueryViews<Q> = { readonly [K in keyof Q]: QueryView } & QueryAliases<Q>;
 
 type QueryAliases<Q> = {
-    readonly [K in keyof Q as `${K & string}$`]: ReadonlySignal<QueryState<Q[K]>>;
+  readonly [K in keyof Q as `${K & string}$`]: ReadonlySignal<QueryState<Q[K]>>;
 };

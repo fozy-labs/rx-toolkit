@@ -1,7 +1,7 @@
-import type { TSuspenseResourcesInput, TSuspenseResourcesState } from "@/query/types";
-
 import { isFailedWithNothingToShow, useResourcesStore } from "./useResourcesStore";
 import { waitForSuspense } from "./waitForSuspense";
+
+import type { TSuspenseResourcesInput, TSuspenseResourcesState } from "@/query/types";
 
 /**
  * Suspense-enabled variant of `useResources`. Every slot starts together after
@@ -24,19 +24,19 @@ import { waitForSuspense } from "./waitForSuspense";
  * @param resources - A record or an array of bound resources.
  */
 export function useSuspenseResources<const T extends TSuspenseResourcesInput>(
-    resources: T,
+  resources: T,
 ): TSuspenseResourcesState<T> {
-    const { store, states, state } = useResourcesStore(resources, "useSuspenseResources", false);
+  const { store, states, state } = useResourcesStore(resources, "useSuspenseResources", false);
 
-    // 1. Something to show in every slot → render it.
-    if (state.hasData) {
-        return state as TSuspenseResourcesState<T>;
-    }
+  // 1. Something to show in every slot → render it.
+  if (state.hasData) {
+    return state as TSuspenseResourcesState<T>;
+  }
 
-    // 2. The first failure with nothing to show → Error Boundary.
-    const failure = states.find(isFailedWithNothingToShow);
-    if (failure) throw failure.error;
+  // 2. The first failure with nothing to show → Error Boundary.
+  const failure = states.find(isFailedWithNothingToShow);
+  if (failure) throw failure.error;
 
-    // 3. Suspend until every slot has data or one fails.
-    throw waitForSuspense(store);
+  // 3. Suspend until every slot has data or one fails.
+  throw waitForSuspense(store);
 }

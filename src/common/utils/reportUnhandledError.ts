@@ -6,11 +6,11 @@ import { config } from "rxjs";
  * so it reaches the host's global error handling.
  */
 export function reportUnhandledError(error: unknown): void {
-    if (config.onUnhandledError) {
-        config.onUnhandledError(error);
-        return;
-    }
-    setTimeout(() => {
-        throw error;
-    });
+  if (config.onUnhandledError) {
+    config.onUnhandledError(error);
+    return;
+  }
+  setTimeout(() => {
+    throw error;
+  });
 }
