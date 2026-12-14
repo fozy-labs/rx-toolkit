@@ -68,5 +68,6 @@ pnpm run demos                   # demos vite server
 
 - Documentation in `docs/` in **Russian**.
 - Conventional Commits, with adaptations: `chore(..)` for AI-environment setup.
-- `docs/CHANGELOG.md` follows Keep a Changelog; update it alongside code changes (links in end of file).
-- When changing `src/`, consider updating the matching docs in `docs/` and demos in `apps/demos/`.
+- Follow the [documentation rules](.claude/rules/working-agreement.md#documentation).
+- `docs/CHANGELOG.md` follows Keep a Changelog (links at the end of the file).
+- When changing `src/`, consider updating the matching demos in `apps/demos/`.

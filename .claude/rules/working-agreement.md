@@ -39,6 +39,8 @@ Use the TDD cycle (in order):
 3) Refactor: improve the code while the tests stay green.
 4) Repeat or Done: repeat from Red until the task is done correctly and tests pass.
 
-## CLAUDE.md files
+## Documentation
 
-They live in the repo root and in subdirectories where local context is needed (e.g. `src/*/CLAUDE.md`). The user maintains them: do not edit one without an explicit command. When the CLAUDE.md of the directory you work in is out of sync with the code, tell the user.
+The user maintains all project documentation, including the changelog, agent instructions and rules. Do not create, edit or delete documentation without an explicit command. When documentation is out of sync with the code, tell the user.
+
+Code comments are exempt from this rule.
