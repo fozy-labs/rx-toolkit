@@ -1,42 +1,35 @@
 import fozy from "@fozy-labs/js-configs/eslint";
-import { defineConfig } from "eslint/config";
 
-export default defineConfig(
-    { extends: [fozy.configs.base] },
-    {
-        languageOptions: {
-            parserOptions: {
-                tsconfigRootDir: import.meta.dirname,
+export default fozy(
+  {
+    type: "lib",
+    ignores: ["apps/", "src/**/__tests__/**"],
+  },
+  {
+    rules: {
+      "ts/no-useless-constructor": "off",
+      "ts/unified-signatures": "off",
+    },
+  },
+  {
+    // Test files are ignored, so these restrictions apply only to shipped code.
+    files: ["src/**/*.ts", "src/**/*.tsx"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@preact/signals-core"],
+              message: "@preact/signals-core is a devDependency: import it from test files only.",
             },
+            {
+              group: ["zod", "zod/*"],
+              message: "zod is a devDependency: import it from test files only; use Standard Schema.",
+            },
+          ],
         },
-        rules: {
-            "@typescript-eslint/no-useless-constructor": "off",
-            "@typescript-eslint/unified-signatures": "off",
-        },
+      ],
     },
-    {
-        // Devtime-only packages: `@preact/signals-core` backs the differential
-        // tests, `zod` the schema tests (shipped code speaks
-        // Standard Schema instead). Test files (`*.test.ts`, `__tests__/`)
-        // are outside ESLint's scope, so this guards exactly the shipped code.
-        files: ["src/**/*.ts", "src/**/*.tsx"],
-        rules: {
-            "no-restricted-imports": [
-                "error",
-                {
-                    patterns: [
-                        {
-                            group: ["@preact/signals-core"],
-                            message: "@preact/signals-core is a devDependency: import it from test files only.",
-                        },
-                        {
-                            group: ["zod", "zod/*"],
-                            message: "zod is a devDependency: import it from test files only; use Standard Schema.",
-                        },
-                    ],
-                },
-            ],
-        },
-    },
-    { ignores: ["apps/", "src/**/__tests__/**"] },
+  },
 );

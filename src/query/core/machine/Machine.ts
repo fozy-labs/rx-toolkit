@@ -26,7 +26,7 @@ export type Machine<TArgs, TData> =
     | MachineInvalidating<TArgs, TData>
     | MachineInvalidateError<TArgs, TData>;
 
-// eslint-disable-next-line @typescript-eslint/no-namespace
+// eslint-disable-next-line ts/no-namespace
 export namespace Machine {
     /**
      * Wrap a stored entry state into the machine that owns its transitions.

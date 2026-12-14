@@ -25,24 +25,24 @@ export interface IPluginHKT {
     readonly _TError: unknown;
 
     /** Override in subinterfaces to declare resource augmentation shape. */
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
+    // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
     readonly resourceType: {};
     /** Override in subinterfaces to declare command augmentation shape. */
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
+    // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
     readonly commandType: {};
     /**
      * Override in subinterfaces to declare *additional* augmentation for projection
      * resources (on top of `resourceType`, which projection resources receive too).
      * `_TData` is the projection item array type (`TItem[]`).
      */
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
+    // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
     readonly projectionResourceType: {};
     /**
      * Override in subinterfaces to declare members added to the `api` itself
      * (the result of `augmentApi`). Only `_TError` is substituted here — the
      * api's error type; `_TArgs` / `_TData` stay `unknown`.
      */
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
+    // eslint-disable-next-line ts/no-empty-object-type -- intentional: {} ensures union-to-intersection collapses cleanly (see design doc)
     readonly apiType: {};
 }
 
@@ -87,22 +87,22 @@ type ApplyPluginApiHKT<F extends IPluginHKT, TError> = (F & {
  */
 type ExtractResourceAugment<P, TArgs, TData, TError> = P extends { readonly _hkt: infer H extends IPluginHKT }
     ? ApplyPluginResourceHKT<H, TArgs, TData, TError>
-    : // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    : // eslint-disable-next-line ts/no-empty-object-type
       {};
 
 type ExtractCommandAugment<P, TArgs, TData, TError> = P extends { readonly _hkt: infer H extends IPluginHKT }
     ? ApplyPluginCommandHKT<H, TArgs, TData, TError>
-    : // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    : // eslint-disable-next-line ts/no-empty-object-type
       {};
 
 type ExtractProjectionResourceAugment<P, TArgs, TData, TError> = P extends { readonly _hkt: infer H extends IPluginHKT }
     ? ApplyPluginProjectionResourceHKT<H, TArgs, TData, TError>
-    : // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    : // eslint-disable-next-line ts/no-empty-object-type
       {};
 
 type ExtractApiAugment<P, TError> = P extends { readonly _hkt: infer H extends IPluginHKT }
     ? ApplyPluginApiHKT<H, TError>
-    : // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    : // eslint-disable-next-line ts/no-empty-object-type
       {};
 
 // ==================== Multi-Plugin Combination ====================

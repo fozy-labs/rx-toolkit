@@ -2777,7 +2777,7 @@ describe("Lifecycle hooks error paths", () => {
         const handler = (reason: unknown) => {
             unhandled.push(reason);
         };
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        // eslint-disable-next-line ts/no-unnecessary-condition
         const proc = (globalThis as Record<string, unknown>)["process"] as {
             on(event: string, listener: (...args: unknown[]) => void): void;
             off(event: string, listener: (...args: unknown[]) => void): void;
@@ -3041,7 +3041,7 @@ describe("Concurrent trigger abort/cancel", () => {
 describe("QueryCacheEntry.createPatch edge cases", () => {
     type Data = { name: string };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // eslint-disable-next-line ts/no-explicit-any
     const peek = (e: any) => e.state$.peek() as any;
 
     function createSuccessEntry() {

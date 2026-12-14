@@ -1145,7 +1145,7 @@ export class ComputedNode<T> extends Producer implements Evaluator, ObsSource<T>
     private _recompute(fresh: boolean): void {
         const prevContext = evalContext;
         beginTracking(this);
-        // eslint-disable-next-line @typescript-eslint/no-this-alias -- the engine's tracking context, not an alias
+        // eslint-disable-next-line ts/no-this-alias -- the engine's tracking context, not an alias
         evalContext = this;
         let value: T;
         try {
@@ -1389,14 +1389,14 @@ export class EffectNode implements Evaluator {
 
         const prevContext = evalContext;
         beginTracking(this);
-        // eslint-disable-next-line @typescript-eslint/no-this-alias -- the engine's tracking context, not an alias
+        // eslint-disable-next-line ts/no-this-alias -- the engine's tracking context, not an alias
         evalContext = this;
         this._flags |= RUNNING;
         this._flags &= ~(NOTIFIED_WHILE_RUNNING | FOREIGN_WHILE_RUNNING);
         let result: void | (() => void) = undefined;
         let bodyError: { error: unknown } | null = null;
         const prevEffect = runningEffect;
-        // eslint-disable-next-line @typescript-eslint/no-this-alias -- the effect whose writes are its own
+        // eslint-disable-next-line ts/no-this-alias -- the effect whose writes are its own
         runningEffect = this;
         try {
             result = this._fn();
@@ -1774,7 +1774,7 @@ export class Watcher implements Consumer {
             // A bridge fed by our own delivery wrote a receiver our node depends
             // on: a synchronous cycle. A write of user code (a subscriber
             // pushing into a Subject) is a new write, delivered next.
-            // eslint-disable-next-line @typescript-eslint/no-this-alias -- reported to the write that closed the cycle
+            // eslint-disable-next-line ts/no-this-alias -- reported to the write that closed the cycle
             if (this._current?.bridge) cycleWatcher = this;
             return;
         }
