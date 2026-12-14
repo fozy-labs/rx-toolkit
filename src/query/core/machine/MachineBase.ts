@@ -1,42 +1,47 @@
-import type {
-  TQueryEntryState,
-} from "@/query/types";
+import type { TQueryEntryState } from "@/query/types";
 
-/**
- * Base class for the Machine state machine.
- *
- * Provides all transition methods with runtime guards.
- * Subtypes extend this and override their valid transitions with narrower return types.
- * Invalid transitions inherited from MachineBase throw QueryEntryTransitionError/QueryEntryStateError.
- */
-export class MachineBase<TArgs, TData> {
-  readonly state: TQueryEntryState<TArgs, TData>;
+export type TCommit<TArgs, TData> = (machine: MachineBase<TArgs, TData>, actionName?: string) => void;
 
-  /**
-   * The transition that produced this machine hit a consistency violation
-   * (see `consistencyViolation`): the owner must re-query. Unlike the
-   * `isConsistencyViolation` flag, which stays in the state until a server
-   * answer lands, this marks only the transition itself — a machine
-   * rebuilt from the stored state never carries it.
-   */
-  readonly violated: boolean;
+export type TRunning<TData> = {
+  readonly state: { inFlightMeta: NonNullable<TQueryEntryState<unknown, TData>["inFlightMeta"]> };
+};
 
-  protected constructor(state: TQueryEntryState<TArgs, TData>, violated = false) {
-    this.state = state;
-    this.violated = violated;
+export abstract class MachineBase<
+  TArgs,
+  TData,
+  TState extends TQueryEntryState<TArgs, TData> = TQueryEntryState<TArgs, TData>,
+> {
+  constructor(
+    readonly state: TState,
+    protected readonly publish: TCommit<TArgs, TData>,
+    /** Only the transition that discarded a patch replay carries this flag. */
+    readonly violated = false,
+  ) {}
+
+  protected abstract withState(state: TState): this;
+
+  markStale(): this {
+    return this.withState({ ...this.state, payload: { ...this.state.payload, isStale: true } });
   }
 
-  markStale() {
-    return new MachineBase<TArgs, TData>({
-      ...this.state,
-      payload: {
-        ...this.state.payload,
-        isStale: true,
-      },
-    });
+  unmarkStale(): this {
+    return this.withState({ ...this.state, payload: { ...this.state.payload, isStale: false } });
   }
 
-  commit(actionName?: string) {
-    return this;
+  abort(this: TRunning<TData>): this;
+  abort(): this {
+    this.state.inFlightMeta?.abortController.abort();
+    return this.withState({ ...this.state, inFlightMeta: null });
+  }
+
+  closeStream(this: TRunning<TData>): this;
+  closeStream(): this {
+    const { payload } = this.state;
+    const isStale = payload.isStale || payload.status === "pending" || payload.status === "invalidating";
+    return this.withState({ ...this.state, payload: { ...payload, isStale }, inFlightMeta: null });
+  }
+
+  commit(actionName?: string): void {
+    this.publish(this, actionName);
   }
 }

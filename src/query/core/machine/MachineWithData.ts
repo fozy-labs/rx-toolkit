@@ -22,23 +22,21 @@ export type TPatchCreateResult<TMachine> = { machine: TMachine; handle: IPatchHa
  * Concrete subtypes (MachineSuccess, MachineInvalidating, MachineInvalidateError)
  * extend this and implement `withState` to preserve their identity on transitions.
  */
-export abstract class MachineWithData<TArgs, TData> extends MachineBase<TArgs, TData> {
-  declare readonly state: TDataState<TArgs, TData>;
-
-  protected constructor(state: TDataState<TArgs, TData>, violated = false) {
-    super(state, violated);
-  }
-
+export abstract class MachineWithData<
+  TArgs,
+  TData,
+  TState extends TDataState<TArgs, TData> = TDataState<TArgs, TData>,
+> extends MachineBase<TArgs, TData, TState> {
   get data(): TData {
-    return this.state.data;
+    return this.state.payload.data;
   }
 
   get updatedAt(): number {
-    return this.state.updatedAt;
+    return this.state.payload.updatedAt;
   }
 
   get patchState(): TPatchState<TData> | null {
-    return this.state.patchState;
+    return this.state.payload.patchState;
   }
 
   protected abstract withState(state: TDataState<TArgs, TData>): this;
@@ -59,7 +57,7 @@ export abstract class MachineWithData<TArgs, TData> extends MachineBase<TArgs, T
   // ==================== Patch Methods ====================
 
   createPatch(patchFn: (data: TData) => void, onSettle?: () => void): TPatchCreateResult<this> {
-    const currentData = this.state.data;
+    const currentData = this.data;
 
     const [nextData, forward, inverse] = createPatches(currentData, patchFn);
 
@@ -73,14 +71,14 @@ export abstract class MachineWithData<TArgs, TData> extends MachineBase<TArgs, T
       recipe: patchFn,
     };
 
-    const existingPatches = this.state.patchState?.patches ?? [];
-    const originalData = this.state.patchState?.originalData ?? currentData;
+    const existingPatches = this.patchState?.patches ?? [];
+    const originalData = this.patchState?.originalData ?? currentData;
 
     const newPatchState: TPatchState<TData> = {
       originalData,
       patches: [...existingPatches, entry],
       // A violation's data stays unconfirmed until a server answer lands.
-      isConsistencyViolation: this.state.patchState?.isConsistencyViolation ?? false,
+      isConsistencyViolation: this.patchState?.isConsistencyViolation ?? false,
     };
 
     const newState = withDataState(this.state, nextData, newPatchState);
@@ -107,19 +105,19 @@ export abstract class MachineWithData<TArgs, TData> extends MachineBase<TArgs, T
 
   /** Fold the settled patches up to the first pending one; a consistency violation lands in `invalidating`. */
   finishPatch(): this | MachineInvalidating<TArgs, TData> {
-    if (!this.state.patchState) {
+    if (!this.patchState) {
       throw new QueryEntryStateError("finishPatch", "no active patchState");
     }
 
-    return this.withSettled(processPatches(this.state, this.state.patchState));
+    return this.withSettled(processPatches(this.state, this.patchState));
   }
 
   /** Fold every settled patch; a consistency violation lands in `invalidating`. */
   finishAllPatches(): this | MachineInvalidating<TArgs, TData> {
-    if (!this.state.patchState) {
+    if (!this.patchState) {
       throw new QueryEntryStateError("finishAllPatches", "no active patchState");
     }
 
-    return this.withSettled(processAllPatches(this.state, this.state.patchState));
+    return this.withSettled(processAllPatches(this.state, this.patchState));
   }
 }

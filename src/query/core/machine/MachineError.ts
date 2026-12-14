@@ -1,26 +1,20 @@
 import { MachineBase } from "./MachineBase";
 import { MachinePending } from "./MachinePending";
 
-import type { TQueryEntryErrorState, TQueryEntryPendingState } from "@/query/types";
+import type { TQueryEntryErrorState } from "@/query/types";
 
-export class MachineError<TArgs, TData> extends MachineBase<TArgs, TData> {
+export class MachineError<TArgs, TData> extends MachineBase<TArgs, TData, TQueryEntryErrorState<TArgs>> {
   readonly status = "error" as const;
-  declare readonly state: TQueryEntryErrorState<TArgs>;
-
-  constructor(state: TQueryEntryErrorState<TArgs>) {
-    super(state);
+  protected withState(state: TQueryEntryErrorState<TArgs>): this {
+    return new MachineError(state, this.publish) as this;
   }
 
   /** error → pending (keeps the retried error — the retry marker of an in-flight state) */
   retry(): MachinePending<TArgs, TData> {
-    const state: TQueryEntryPendingState<TArgs> = {
-      status: "pending",
-      args: this.state.args,
-      data: null,
-      error: this.state.error,
-      updatedAt: null,
-    };
-    return new MachinePending<TArgs, TData>(state);
+    return new MachinePending<TArgs, TData>({
+      payload: { ...this.state.payload, status: "pending", isStale: false },
+      inFlightMeta: null,
+    }, this.publish);
   }
 
   /**
@@ -30,13 +24,9 @@ export class MachineError<TArgs, TData> extends MachineBase<TArgs, TData> {
    * keeping the failure on screen.
    */
   invalidate(): MachinePending<TArgs, TData> {
-    const state: TQueryEntryPendingState<TArgs> = {
-      status: "pending",
-      args: this.state.args,
-      data: null,
-      error: null,
-      updatedAt: null,
-    };
-    return new MachinePending<TArgs, TData>(state);
+    return new MachinePending<TArgs, TData>({
+      payload: { ...this.state.payload, status: "pending", error: null, isStale: false },
+      inFlightMeta: null,
+    }, this.publish);
   }
 }

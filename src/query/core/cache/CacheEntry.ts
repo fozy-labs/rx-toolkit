@@ -65,8 +65,8 @@ export class CacheEntry<TState> {
     this._retainer = new Retainer({
       retentionTime: () => untracked(() => this._resolveRetentionTime(options.retentionTime)),
       key: options.devtoolsKey,
-      onActive: () => untracked(() => options.onActive()),
-      onMelting: () => untracked(() => options.onMelting()),
+      onActive: () => untracked(() => options.onActive?.()),
+      onMelting: () => untracked(() => options.onMelting?.()),
       onExpire: () => this.complete(),
     });
     this._held = new HeldComputed(this.state$, options.devtoolsKey, () => this._retainer.hold());

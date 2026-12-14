@@ -4,79 +4,54 @@ import { MachineInvalidating } from "./MachineInvalidating";
 import { MachineWithData } from "./MachineWithData";
 
 import type { TDataState } from "./machine-helpers";
-import type {
-  TQueryEntryInvalidateErrorState,
-  TQueryEntryInvalidatingState,
-  TQueryEntrySuccessState,
-} from "@/query/types";
+import type { TCommit } from "./MachineBase";
+import type { TQueryEntryInvalidatingState, TQueryEntrySuccessState } from "@/query/types";
 
-export class MachineSuccess<TArgs, TData> extends MachineWithData<TArgs, TData> {
+export class MachineSuccess<TArgs, TData> extends MachineWithData<TArgs, TData, TQueryEntrySuccessState<TArgs, TData>> {
   readonly status = "success" as const;
-  declare readonly state: TQueryEntrySuccessState<TArgs, TData>;
-
-  constructor(state: TQueryEntrySuccessState<TArgs, TData>) {
-    super(state);
-  }
 
   protected withState(state: TDataState<TArgs, TData>): this {
-    return new MachineSuccess(state as TQueryEntrySuccessState<TArgs, TData>) as this;
+    return new MachineSuccess(state as TQueryEntrySuccessState<TArgs, TData>, this.publish) as this;
   }
 
   protected withViolation(state: TQueryEntryInvalidatingState<TArgs, TData>): MachineInvalidating<TArgs, TData> {
-    return new MachineInvalidating<TArgs, TData>(state, true);
+    return new MachineInvalidating(state, this.publish, true);
   }
 
-  /**
-   * success → success (subsequent stream emission; replays patches on new data).
-   *
-   * Goes `invalidating` when the replay is discarded: the emission brought
-   * data the pending patches cannot live on, so the data shown is no longer
-   * a server answer and the owner has to bring the correction. See
-   * `replayPatches`.
-   */
-  next(data: TData): MachineSuccess<TArgs, TData> | MachineInvalidating<TArgs, TData> {
-    const patchState = this.state.patchState;
-
-    if (!patchState) {
-      const state: TQueryEntrySuccessState<TArgs, TData> = {
-        status: "success",
-        args: this.state.args,
-        data,
-        error: null,
-        updatedAt: Date.now(),
-        patchState: null,
-      };
-      return new MachineSuccess<TArgs, TData>(state);
+  static receive<TArgs, TData>(
+    state: TQueryEntrySuccessState<TArgs, TData> | TQueryEntryInvalidatingState<TArgs, TData>,
+    data: TData,
+    publish: TCommit<TArgs, TData>,
+  ): MachineSuccess<TArgs, TData> | MachineInvalidating<TArgs, TData> {
+    const { payload, inFlightMeta } = state;
+    if (!payload.patchState) {
+      return new MachineSuccess<TArgs, TData>({
+        payload: { ...payload, status: "success", data, error: null, updatedAt: Date.now() },
+        inFlightMeta: inFlightMeta?.inFlightType === "stream" ? inFlightMeta : null,
+      }, publish);
     }
 
-    // Replay pending patches on new base
-    const replayed = replayPatches(this.state, "success", data, patchState.patches, Date.now());
-    return replayed.ok ? new MachineSuccess<TArgs, TData>(replayed.state) : this.withViolation(replayed.state);
+    const replay = replayPatches(state, "success", data, payload.patchState.patches, Date.now());
+    return replay.ok
+      ? new MachineSuccess(replay.state, publish)
+      : new MachineInvalidating(replay.state, publish, true);
   }
 
-  /** success → invalidate-error (a streaming query failed after delivering data; data is kept) */
+  next(data: TData): MachineSuccess<TArgs, TData> | MachineInvalidating<TArgs, TData> {
+    return MachineSuccess.receive(this.state, data, this.publish);
+  }
+
   fail(error: unknown): MachineInvalidateError<TArgs, TData> {
-    const state: TQueryEntryInvalidateErrorState<TArgs, TData> = {
-      status: "invalidate-error",
-      args: this.state.args,
-      data: this.state.data,
-      error,
-      updatedAt: this.state.updatedAt,
-      patchState: this.state.patchState,
-    };
-    return new MachineInvalidateError<TArgs, TData>(state);
+    return new MachineInvalidateError<TArgs, TData>({
+      payload: { ...this.state.payload, status: "invalidate-error", error },
+      inFlightMeta: null,
+    }, this.publish);
   }
 
-  /** success → invalidating */
   invalidate(): MachineInvalidating<TArgs, TData> {
-    const state: TQueryEntryInvalidatingState<TArgs, TData> = {
-      status: "invalidating",
-      args: this.state.args,
-      data: this.state.data,
-      error: null,
-      updatedAt: this.state.updatedAt,
-      patchState: this.state.patchState,
-    };
-    return new MachineInvalidating<TArgs, TData>(state);
+    return new MachineInvalidating<TArgs, TData>({
+      ...this.state,
+      payload: { ...this.state.payload, status: "invalidating", isStale: false },
+    }, this.publish);
   }
 }

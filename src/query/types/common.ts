@@ -1,5 +1,6 @@
 import type { KEYED_BRAND, SKIP } from "../constants";
 import type { Patch } from "immer";
+import type { Observable } from "rxjs";
 
 // ==================== Keyed Arguments ====================
 
@@ -28,7 +29,7 @@ export type TInFlightMetaReq<TData> = {
 
 export type TInFlightMetaStream<TData> = {
   inFlightType: "stream";
-  inFlight: Promise<TData>;
+  inFlight: Observable<TData>;
   abortController: AbortController;
 };
 
@@ -85,7 +86,7 @@ export interface TQueryEntryInvalidatingState<TArgs, TData> {
     patchState: TPatchState<TData> | null;
     isStale: boolean;
   };
-  inFlightMeta: TInFlightMetaReq<TData> | TInFlightMetaStream<TData>;
+  inFlightMeta: TInFlightMetaReq<TData> | TInFlightMetaStream<TData> | null;
 }
 
 export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
@@ -102,7 +103,7 @@ export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
 }
 
 /**
- * The state of one cache entry: a flat, immutable record. Every transition
+ * The state of one cache entry: an immutable record. Every transition
  * produces a new record; the entry publishes it through
  * `IQueryCacheEntry.state$`.
  */

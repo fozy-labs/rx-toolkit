@@ -1,7 +1,16 @@
+import { isObservable } from "rxjs";
+
 import { processAllSettledPatches, processPatchState, replayPatchEntries } from "../patcher";
 
 import type { TPatchResult } from "../patcher";
 import type { TErrorSlot, TPatchEntry, TPatchState, TQueryEntryInvalidateErrorState, TQueryEntryInvalidatingState, TQueryEntryPendingState, TQueryEntryState, TQueryEntrySuccessState } from "@/query/types";
+import type { Observable } from "rxjs";
+
+export function inFlightMeta<TData>(abortController: AbortController, inFlight: Promise<TData> | Observable<TData>) {
+  return isObservable(inFlight)
+    ? { inFlightType: "stream" as const, inFlight, abortController }
+    : { inFlightType: "req" as const, inFlight, abortController };
+}
 
 // ==================== Initial states ====================
 
@@ -18,9 +27,7 @@ export function pendingEntryPayload<TArgs, TData>(args: TArgs): TQueryEntryPendi
 
 /**
  * The state a cache entry hydrated from a snapshot starts in: its data, as a
- * settled `success`. Staleness is not a state — a stale snapshot hydrates the
- * same way and marks the entry for revalidation on its first hold (see the
- * `isInvalidated` entry option).
+ * settled `success`.
  */
 export function snapshotEntryState<TArgs, TData>(snapshot: {
   args: TArgs;
@@ -28,12 +35,8 @@ export function snapshotEntryState<TArgs, TData>(snapshot: {
   updatedAt: number;
 }): TQueryEntrySuccessState<TArgs, TData> {
   return {
-    status: "success",
-    args: snapshot.args,
-    data: snapshot.data,
-    error: null,
-    updatedAt: snapshot.updatedAt,
-    patchState: null,
+    payload: { ...snapshot, status: "success", error: null, patchState: null, isStale: false },
+    inFlightMeta: null,
   };
 }
 
@@ -46,16 +49,17 @@ export type TDataState<TArgs, TData>
     | TQueryEntryInvalidateErrorState<TArgs, TData>;
 
 /** The statuses a data-bearing entry state can have. */
-export type TDataStatus = TDataState<unknown, unknown>["status"];
+export type TDataStatus = TDataState<unknown, unknown>["payload"]["status"];
 
 /** The single data-bearing state of a given status. */
 export type TDataStateOf<TArgs, TData, TStatus extends TDataStatus> = Extract<
   TDataState<TArgs, TData>,
-  { status: TStatus }
+  { payload: { status: TStatus } }
 >;
 
 export function isDataState<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): state is TDataState<TArgs, TData> {
-  return state.status === "success" || state.status === "invalidating" || state.status === "invalidate-error";
+  const { status } = state.payload;
+  return status === "success" || status === "invalidating" || status === "invalidate-error";
 }
 
 /**
@@ -78,47 +82,36 @@ export function buildDataState<TArgs, TData>(
   patchState: TPatchState<TData> | null,
   updatedAt?: number,
 ): TDataState<TArgs, TData> {
-  const resolvedUpdatedAt = updatedAt ?? (isDataState(base) ? base.updatedAt : Date.now());
+  const { payload, inFlightMeta } = base;
+  const fields = {
+    args: payload.args,
+    data,
+    patchState,
+    updatedAt: updatedAt ?? payload.updatedAt ?? Date.now(),
+    isStale: payload.isStale,
+  };
 
   switch (status) {
     case "success": {
-      const state: TQueryEntrySuccessState<TArgs, TData> = {
-        status: "success",
-        args: base.args,
-        data,
-        error: null,
-        updatedAt: resolvedUpdatedAt,
-        patchState,
+      return {
+        payload: { ...fields, status, error: null },
+        inFlightMeta: inFlightMeta?.inFlightType === "stream" ? inFlightMeta : null,
       };
-      return state;
     }
     case "invalidating": {
       // Patch operations rebuild the state in place: a retry in flight is
       // `error !== null`, so rebuilding an invalidating state on top of an
       // invalidating one must not lose the retried failure.
-      const state: TQueryEntryInvalidatingState<TArgs, TData> = {
-        status: "invalidating",
-        args: base.args,
-        data,
-        error: base.status === "invalidating" ? base.error : null,
-        updatedAt: resolvedUpdatedAt,
-        patchState,
+      return {
+        payload: { ...fields, status, error: payload.status === "invalidating" ? payload.error : null },
+        inFlightMeta,
       };
-      return state;
     }
     case "invalidate-error": {
       if (!isDataState(base)) {
         throw new Error("Cannot build invalidate-error from non-data state");
       }
-      const state: TQueryEntryInvalidateErrorState<TArgs, TData> = {
-        status: "invalidate-error",
-        args: base.args,
-        data,
-        error: base.error,
-        updatedAt: resolvedUpdatedAt,
-        patchState,
-      };
-      return state;
+      return { payload: { ...fields, status, error: payload.error }, inFlightMeta: null };
     }
   }
 }
@@ -131,7 +124,7 @@ export function withDataState<TArgs, TData>(
   if (!isDataState(currentState)) {
     throw new Error("withDataState called on non-data state");
   }
-  return buildDataState(currentState.status, currentState, data, patchState);
+  return buildDataState(currentState.payload.status, currentState, data, patchState);
 }
 
 /**
@@ -156,18 +149,15 @@ export function withDataState<TArgs, TData>(
 export function consistencyViolation<TArgs, TData>(
   currentState: TDataState<TArgs, TData>,
 ): TQueryEntryInvalidatingState<TArgs, TData> {
+  const { payload, inFlightMeta } = currentState;
   return {
-    status: "invalidating",
-    args: currentState.args,
-    data: currentState.data,
-    // A retry in flight keeps the failure it retries (see buildDataState).
-    error: currentState.status === "invalidating" ? currentState.error : null,
-    updatedAt: currentState.updatedAt,
-    patchState: {
-      originalData: currentState.data,
-      patches: [],
-      isConsistencyViolation: true,
+    payload: {
+      ...payload,
+      status: "invalidating",
+      error: payload.status === "invalidating" ? payload.error : null,
+      patchState: { originalData: payload.data, patches: [], isConsistencyViolation: true },
     },
+    inFlightMeta,
   };
 }
 
@@ -212,7 +202,14 @@ export function replayPatches<TArgs, TData, TStatus extends TDataStatus>(
     patches.filter((patch) => patch.status === "pending"),
   );
 
-  if (!result.ok) return { ok: false, state: consistencyViolation(currentState) };
+  if (!result.ok) {
+    const state = consistencyViolation(currentState);
+    if (state.inFlightMeta?.inFlightType === "req") {
+      state.inFlightMeta = null;
+      state.payload.isStale = true;
+    }
+    return { ok: false, state };
+  }
 
   // `buildDataState` constructs exactly `targetStatus`; its union return type
   // cannot express that dependency on its own argument.
@@ -238,7 +235,7 @@ function settled<TArgs, TData>(
 ): TSettleOutcome<TArgs, TData> {
   if (!result.ok) return { ok: false, state: consistencyViolation(currentState) };
 
-  const patchState: TPatchState<TData> | null = currentState.patchState?.isConsistencyViolation
+  const patchState: TPatchState<TData> | null = currentState.payload.patchState?.isConsistencyViolation
     ? {
       originalData: result.patchState?.originalData ?? result.data,
       patches: result.patchState?.patches ?? [],
@@ -270,8 +267,8 @@ export function processAllPatches<TArgs, TData>(
  */
 export function confirmedData<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): { data: TData } | null {
   if (!isDataState(state)) return null;
-  const patchState = state.patchState;
-  if (!patchState) return { data: state.data };
+  const patchState = state.payload.patchState;
+  if (!patchState) return { data: state.payload.data };
   if (patchState.isConsistencyViolation) return null;
   return { data: patchState.originalData };
 }

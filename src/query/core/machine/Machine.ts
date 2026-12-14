@@ -4,54 +4,61 @@ import { MachineInvalidating } from "./MachineInvalidating";
 import { MachinePending } from "./MachinePending";
 import { MachineSuccess } from "./MachineSuccess";
 
-import type { MachineBase } from "./MachineBase";
-import type { TQueryEntryState } from "@/query/types";
+import type { TCommit, TRunning } from "./MachineBase";
+import type {
+  TQueryEntryErrorState,
+  TQueryEntryInvalidateErrorState,
+  TQueryEntryInvalidatingState,
+  TQueryEntryPendingState,
+  TQueryEntryState,
+  TQueryEntrySuccessState,
+} from "@/query/types";
 
 export { MachineBase } from "./MachineBase";
 
 /**
  * Union of all Machine subtypes.
  *
- * Internal to the query core: a cache entry stores the flat
+ * Internal to the query core: a cache entry stores the
  * {@link TQueryEntryState} record, and the machine is the transition algebra
  * over it — rebuilt on demand with {@link Machine.of}, never published.
  */
-export type Machine<TArgs, TData>
+export type TMachine<TArgs, TData>
   = | MachinePending<TArgs, TData>
     | MachineSuccess<TArgs, TData>
     | MachineError<TArgs, TData>
     | MachineInvalidating<TArgs, TData>
     | MachineInvalidateError<TArgs, TData>;
 
-// eslint-disable-next-line ts/no-namespace
-export namespace Machine {
-  /**
-   * Wrap a stored entry state into the machine that owns its transitions.
-   *
-   * A machine holds nothing beyond the record it wraps, so wrapping is free of
-   * identity concerns: nested references — notably `patchState.patches`, whose
-   * entries a live patch handle mutates — are carried over untouched.
-   */
-  export function of<TArgs, TData>(
+export const Machine = {
+  isRunning<TArgs, TData>(
+    machine: TMachine<TArgs, TData>,
+  ): machine is (MachinePending<TArgs, TData> | MachineInvalidating<TArgs, TData> | MachineSuccess<TArgs, TData>)
+  & TRunning<TData> {
+    return machine.state.inFlightMeta !== null;
+  },
+
+  of<TArgs, TData>(
     state: TQueryEntryState<TArgs, TData>,
-    commit: (machine: MachineBase<TArgs, TData>, actionName?: string) => void,
-  ): Machine<TArgs, TData> {
+    commit: TCommit<TArgs, TData>,
+  ): TMachine<TArgs, TData> {
+    // TypeScript narrows the nested payload, not the enclosing record.
     switch (state.payload.status) {
       case "pending":
-        return new MachinePending<TArgs, TData>(state);
+        return new MachinePending(state as TQueryEntryPendingState<TArgs, TData>, commit);
       case "success":
-        return new MachineSuccess<TArgs, TData>(state);
+        return new MachineSuccess(state as TQueryEntrySuccessState<TArgs, TData>, commit);
       case "error":
-        return new MachineError<TArgs, TData>(state);
+        return new MachineError(state as TQueryEntryErrorState<TArgs>, commit);
       case "invalidating":
-        return new MachineInvalidating<TArgs, TData>(state);
+        return new MachineInvalidating(state as TQueryEntryInvalidatingState<TArgs, TData>, commit);
       case "invalidate-error":
-        return new MachineInvalidateError<TArgs, TData>(state);
+        return new MachineInvalidateError(state as TQueryEntryInvalidateErrorState<TArgs, TData>, commit);
       default: {
         // Compiler-checked exhaustiveness: the union has no other status.
-        const unexpected: never = state;
+        const unexpected: never = state.payload;
         return unexpected;
       }
     }
-  }
-}
+  },
+};

@@ -1,13 +1,12 @@
-import type { TMapError } from "./api";
 import type { IPatchHandle, TInFlightPolicy, TInvalidateOptions, TKeyed, TQueryEntryState } from "./common";
+import type { TQueryFnResult } from "./resource";
 import type { ReadonlySignal, TBeforeDevtoolsPushFn } from "@/signals/types";
-import type { Observable } from "rxjs";
 
 // ==================== Cache Options ====================
 
 export interface ICacheEntryOptions<TState> {
-  onActive: () => void;
-  onMelting: () => void;
+  onActive?: () => void;
+  onMelting?: () => void;
   retentionTime: number | false | ((state: TState) => number | false);
   devtoolsKey: string;
   beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TState>;
@@ -15,54 +14,20 @@ export interface ICacheEntryOptions<TState> {
 
 // ==================== QueryCacheEntry Options & Interface ====================
 
-export interface IQueryCacheEntryOptions<TArgs, TData> {
-  queryFn: (keyedArgs: TKeyed<TArgs>, signal: AbortSignal) => Promise<TData> | Observable<TData>;
-  /**
-   * How long the entry survives its last subscriber. The function form is
-   * evaluated on every `active → retention` transition and receives the
-   * entry's own raw record as it stands then; the result is normalized like a
-   * static value (see {@link ICacheEntryOptions.retentionTime}).
-   */
-  retentionTime: number | false | ((state: TQueryEntryState<TArgs, TData>) => number | false);
+export interface IQueryCacheEntryOptions<TArgs, TData>
+  extends Omit<ICacheEntryOptions<TQueryEntryState<TArgs, TData>>, "devtoolsKey"> {
   keyedArgs: TKeyed<TArgs>;
   resourceKey?: string;
-  /**
-   * Normalizes a raw query rejection into the api's error type at the single
-   * point it enters the entry's state. Defaults to identity.
-   */
-  mapError?: TMapError;
-  /** Provenance forwarded to {@link mapError}'s context. Defaults to `"query"`. */
-  errorSource?: "query" | "command";
-  /**
-   * State the entry starts in. Supplying it also suppresses the automatic
-   * first run: a `pending` state is a load nobody has started yet (with
-   * {@link isInvalidated} the first hold starts it), a data state is a
-   * hydrated snapshot.
-   */
+  queryFn: (keyedArgs: TKeyed<TArgs>, signal: AbortSignal) => TQueryFnResult<TData>;
+  mapError?: (error: unknown) => unknown;
+  /** Suppresses the initial request. A stale entry loads on its first hold. */
   initialState?:
-    | { status: "pending"; args: TArgs; isStale: boolean; data?: null }
+    | { status: "pending"; args: TArgs; isStale: boolean }
     | { status: "success"; args: TArgs; isStale: boolean; data: TData; updatedAt?: number };
-  /**
-   * Start the entry marked for revalidation (a stale snapshot): it re-queries
-   * on its first hold instead of at creation. Only meaningful together with
-   * {@link initialState}: without it the automatic first run starts at
-   * creation and clears the mark. Defaults to `false`.
-   */
-  isInvalidated?: boolean;
-  /**
-   * What `invalidate()` does to a run in flight when the call does not say.
-   * See {@link TInFlightPolicy}. Defaults to `"cancel"`.
-   */
   invalidateInFlight?: TInFlightPolicy;
-  beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TQueryEntryState<TArgs, TData>>;
-  /**
-   * Invoked on every `createPatch` made while a query stream is open. Lets
-   * the owning resource surface the emissions-rebase-over-patches interplay
-   * (a one-time warning unless `allowStreamPatches` is set).
-   */
-  onStreamPatch?: () => void;
-
+  /** Return false to skip invalidation. */
   beforeInvalidate?: () => boolean | void;
+  onStreamPatch?: () => void;
 }
 
 export interface IQueryCacheEntry<TArgs, TData> {
@@ -74,10 +39,8 @@ export interface IQueryCacheEntry<TArgs, TData> {
   set(state: TQueryEntryState<TArgs, TData>, actionName?: string): void;
   invalidate(opts?: TInvalidateOptions, actionName?: string): void;
 
-  retry(): void;
-  createPatch(patchFn: (data: TData) => void): IPatchHandle | null;
-  whenLoaded(signal?: AbortSignal): Promise<TData>;
-  whenFetched(signal?: AbortSignal): Promise<TData>;
+  retry(actionName?: string): void;
+  createPatch(patchFn: (data: TData) => void, actionName?: string): IPatchHandle | null;
 }
 
 // ==================== Lifecycle Contexts ====================
