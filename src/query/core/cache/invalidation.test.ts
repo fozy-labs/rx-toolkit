@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { toKeyed } from "@/query/lib/toKeyed";
 
+import { Machine } from "../machine/Machine";
+
 import { QueryCacheEntry } from "./QueryCacheEntry";
 
 import type { IQueryCacheEntryOptions } from "@/query/types";
@@ -12,6 +14,39 @@ function createEntry(queryFn: IQueryCacheEntryOptions<number, number>["queryFn"]
 }
 
 describe("QueryCacheEntry invalidation", () => {
+  it("notifies hooks of invalidation, direct state writes and disposal without a subscription", () => {
+    const onChange = vi.fn();
+    const onDispose = vi.fn();
+    const entry = new QueryCacheEntry({
+      keyedArgs: toKeyed(1),
+      initialState: { status: "success", args: 1, data: 2, isStale: false },
+      queryFn: async () => 3,
+      retentionTime: false,
+      hooks: [{ onChange, onDispose }],
+    });
+    const initial = entry.peek();
+    entry.invalidate(undefined, "invalidate");
+    expect(onChange).toHaveBeenCalledWith(entry.peek(), "invalidate");
+    entry.state$.set(initial, "restore");
+    expect(onChange).toHaveBeenCalledWith(initial, "restore");
+    entry.complete();
+    expect(onDispose).toHaveBeenCalledOnce();
+  });
+
+  it("distinguishes a loaded null from a missing result throughout a refresh", async () => {
+    const query = vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce("failed");
+    const entry = new QueryCacheEntry<number, null>({ keyedArgs: toKeyed(1), queryFn: query, retentionTime: false });
+    const release = entry.holdManually();
+    expect(Machine.hasData(entry.getMachine())).toBe(false);
+    await Promise.resolve();
+    expect(Machine.hasData(entry.getMachine())).toBe(true);
+    entry.invalidate();
+    expect(Machine.hasData(entry.getMachine())).toBe(true);
+    await Promise.resolve();
+    expect(Machine.hasData(entry.getMachine())).toBe(true);
+    release();
+  });
+
   it("revalidates a stale snapshot on first hold and notifies the owner on last release", async () => {
     const query = vi.fn().mockResolvedValue(2);
     const onMelting = vi.fn();

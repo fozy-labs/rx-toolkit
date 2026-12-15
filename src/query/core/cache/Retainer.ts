@@ -1,11 +1,13 @@
+import { MAX_TIMEOUT_DELAY } from "@/common/utils";
+
 export interface TRetainerOptions {
   /**
-   * The retention policy, already normalized: the delay in ms before
-   * {@link TRetainerOptions.onExpire}, or `null` for "keep forever". Called
-   * once per melting cycle, inside the release of the last hold; a throw is
+   * The delay in ms before {@link TRetainerOptions.onExpire}, or `false`
+   * for "keep forever". Called once per melting cycle, inside the release
+   * of the last hold; a throw is
    * caught, logged against {@link TRetainerOptions.key} and read as `0`.
    */
-  retentionTime: () => number | null;
+  retentionTime: () => number | false;
   /** Diagnostics label — the entry key — for the policy-threw log line. */
   key: string;
   /**
@@ -95,7 +97,7 @@ export class Retainer {
   private _arm(): void {
     let delay: number | null;
     try {
-      delay = this._opts.retentionTime();
+      delay = normalizeRetentionTime(this._opts.retentionTime());
     } catch (error) {
       // The policy runs inside a consumer's teardown; its throw must not
       // surface there as an UnsubscriptionError. A failed policy evicts.
@@ -126,4 +128,15 @@ export class Retainer {
     clearTimeout(this._timer);
     this._timer = null;
   }
+}
+
+function normalizeRetentionTime(value: number | false): number | null {
+  if (value === false) return null;
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    console.warn(`[CacheEntry] retentionTime must be a number or false, got ${String(value)}: evicting at once.`);
+    return 0;
+  }
+  if (value > MAX_TIMEOUT_DELAY) return null;
+  if (value < 0) return 0;
+  return value;
 }

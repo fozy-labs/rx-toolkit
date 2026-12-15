@@ -1,10 +1,11 @@
 import type { IPatchHandle, TInFlightPolicy, TInvalidateOptions, TKeyed, TQueryEntryState } from "./common";
 import type { TQueryFnResult } from "./resource";
-import type { ReadonlySignal, TBeforeDevtoolsPushFn } from "@/signals/types";
+import type { ReadonlySignal, SignalLifecycleHook, TBeforeDevtoolsPushFn } from "@/signals/types";
 
 // ==================== Cache Options ====================
 
 export interface ICacheEntryOptions<TState> {
+  hooks?: SignalLifecycleHook<TState>[];
   onActive?: () => void;
   onMelting?: () => void;
   retentionTime: number | false | ((state: TState) => number | false);
@@ -22,7 +23,7 @@ export interface IQueryCacheEntryOptions<TArgs, TData>
   mapError?: (error: unknown) => unknown;
   /** Suppresses the initial request. A stale entry loads on its first hold. */
   initialState?:
-    | { status: "pending"; args: TArgs; isStale: boolean }
+    | { status: "pending"; args: TArgs; isStale: true }
     | { status: "success"; args: TArgs; isStale: boolean; data: TData; updatedAt?: number };
   invalidateInFlight?: TInFlightPolicy;
   /** Return false to skip invalidation. */
@@ -36,6 +37,7 @@ export interface IQueryCacheEntry<TArgs, TData> {
   readonly value$: ReadonlySignal<TQueryEntryState<TArgs, TData>>;
 
   peek(): TQueryEntryState<TArgs, TData>;
+  waitFor(predicate: (state: TQueryEntryState<TArgs, TData>) => boolean): Promise<TQueryEntryState<TArgs, TData>>;
   set(state: TQueryEntryState<TArgs, TData>, actionName?: string): void;
   invalidate(opts?: TInvalidateOptions, actionName?: string): void;
 

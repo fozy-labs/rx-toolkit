@@ -1,3 +1,4 @@
+import { isDataState } from "./machine-helpers";
 import { MachineError } from "./MachineError";
 import { MachineInvalidateError } from "./MachineInvalidateError";
 import { MachineInvalidating } from "./MachineInvalidating";
@@ -31,6 +32,12 @@ export type TMachine<TArgs, TData>
     | MachineInvalidateError<TArgs, TData>;
 
 export const Machine = {
+  hasData<TArgs, TData>(
+    machine: TMachine<TArgs, TData>,
+  ): machine is MachineSuccess<TArgs, TData> | MachineInvalidating<TArgs, TData> | MachineInvalidateError<TArgs, TData> {
+    return isDataState(machine.state);
+  },
+
   isRunning<TArgs, TData>(
     machine: TMachine<TArgs, TData>,
   ): machine is (MachinePending<TArgs, TData> | MachineInvalidating<TArgs, TData> | MachineSuccess<TArgs, TData>)

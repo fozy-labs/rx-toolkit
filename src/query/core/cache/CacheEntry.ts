@@ -1,8 +1,9 @@
-import { MAX_TIMEOUT_DELAY, PromiseResolver } from "@/common/utils";
+import { PromiseResolver } from "@/common/utils";
 import { ComputedNode, DISPOSED } from "@/signals/base/core";
 import { untracked } from "@/signals/base/untracked";
 import { StateNode } from "@/signals/signals/State";
 
+import { Awaiter } from "./Awaiter";
 import { Retainer } from "./Retainer";
 
 import type { ICacheEntryOptions } from "@/query/types";
@@ -55,15 +56,20 @@ export class CacheEntry<TState> {
   private readonly _completed = new PromiseResolver<void>();
   private readonly _retainer;
   private readonly _held;
+  private readonly _awaiter = new Awaiter<TState>();
 
   constructor(initialState: TState, options: ICacheEntryOptions<TState>) {
     this.state$ = new StateNode<TState>(initialState, {
       key: options.devtoolsKey,
       beforeDevtoolsPush: options.beforeDevtoolsPush,
+      hooks: [this._awaiter.getHook(), ...(options.hooks ?? [])],
     });
 
     this._retainer = new Retainer({
-      retentionTime: () => untracked(() => this._resolveRetentionTime(options.retentionTime)),
+      retentionTime: () => untracked(() => {
+        const { retentionTime } = options;
+        return typeof retentionTime === "function" ? retentionTime(this.peek()) : retentionTime;
+      }),
       key: options.devtoolsKey,
       onActive: () => untracked(() => options.onActive?.()),
       onMelting: () => untracked(() => options.onMelting?.()),
@@ -108,6 +114,10 @@ export class CacheEntry<TState> {
     return this.state$.peek();
   }
 
+  waitFor(predicate: (state: TState) => boolean): Promise<TState> {
+    return this._awaiter.waitFor(this, predicate);
+  }
+
   set(state: TState, actionName?: string): void {
     if (this.isCompleted) return;
     this.state$.set(state, actionName);
@@ -121,21 +131,4 @@ export class CacheEntry<TState> {
     this.state$.dispose();
     this._held.dispose();
   }
-
-  // ==================== Private ====================
-
-  private _resolveRetentionTime(retentionTime: ICacheEntryOptions<TState>["retentionTime"]): number | null {
-    return normalizeRetentionTime(typeof retentionTime === "function" ? retentionTime(this.peek()) : retentionTime);
-  }
-}
-
-function normalizeRetentionTime(value: number | false): number | null {
-  if (value === false) return null;
-  if (typeof value !== "number" || Number.isNaN(value)) {
-    console.warn(`[CacheEntry] retentionTime must be a number or false, got ${String(value)}: evicting at once.`);
-    return 0;
-  }
-  if (value > MAX_TIMEOUT_DELAY) return null;
-  if (value < 0) return 0;
-  return value;
 }

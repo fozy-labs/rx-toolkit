@@ -55,6 +55,7 @@ export class QueryCacheEntry<TArgs, TData>
       : options.keyedArgs.key;
 
     super(initialState, {
+      hooks: options.hooks,
       retentionTime: options.retentionTime,
       devtoolsKey,
       beforeDevtoolsPush: options.beforeDevtoolsPush,
@@ -149,23 +150,14 @@ export class QueryCacheEntry<TArgs, TData>
   createPatch(patchFn: (data: TData) => void, actionName?: string): IPatchHandle | null {
     const machine = this.getMachine();
 
-    if (
-      machine.status !== "success"
-      && machine.status !== "invalidating"
-      && machine.status !== "invalidate-error"
-    ) {
+    if (!Machine.hasData(machine)) {
       console.warn(`[rxt] createPatch() called in invalid state: ${machine.status}`);
       return null;
     }
 
     const onSettle = () => {
       const current = this.getMachine();
-      if (
-        (current.status === "success"
-          || current.status === "invalidating"
-          || current.status === "invalidate-error")
-        && current.patchState
-      ) {
+      if (Machine.hasData(current) && current.patchState) {
         const finished = current.finishPatch();
         finished.commit("[rxt] Patch-settled");
         if (finished.violated) this.invalidate();
