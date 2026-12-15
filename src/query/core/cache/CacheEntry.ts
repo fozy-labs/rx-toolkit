@@ -6,7 +6,8 @@ import { StateNode } from "@/signals/signals/State";
 import { Awaiter } from "./Awaiter";
 import { Retainer } from "./Retainer";
 
-import type { ICacheEntryOptions, TWaitForOptions } from "@/query/types";
+import type { TWaitForOptions } from "@/query/types";
+import type { SignalLifecycleHook, TBeforeDevtoolsPushFn } from "@/signals/types";
 
 export class HeldComputed<T> extends ComputedNode<T> {
   private _release: (() => void) | null = null;
@@ -58,7 +59,14 @@ export class CacheEntry<TState> {
   private readonly _held;
   private readonly _awaiter = new Awaiter<TState>();
 
-  constructor(initialState: TState, options: ICacheEntryOptions<TState>) {
+  constructor(initialState: TState, options: {
+    hooks?: SignalLifecycleHook<TState>[];
+    onActive?: () => void;
+    onMelting?: () => void;
+    retentionTime: number | false | ((state: TState) => number | false);
+    devtoolsKey: string;
+    beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TState>;
+  }) {
     this.state$ = new StateNode<TState>(initialState, {
       key: options.devtoolsKey,
       beforeDevtoolsPush: options.beforeDevtoolsPush,

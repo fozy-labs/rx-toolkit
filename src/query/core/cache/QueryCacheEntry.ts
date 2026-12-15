@@ -50,8 +50,8 @@ export class QueryCacheEntry<TArgs, TData>
         inFlight: null,
       };
 
-    const devtoolsKey = options.resourceKey
-      ? `${options.resourceKey}:${options.keyedArgs.key}`
+    const devtoolsKey = options.devtoolsKeyPrefix
+      ? `${options.devtoolsKeyPrefix}:${options.keyedArgs.key}`
       : options.keyedArgs.key;
 
     super(initialState, {

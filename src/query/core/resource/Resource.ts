@@ -11,10 +11,8 @@ import { IntervalClock } from "../revalidator";
 
 import { buildEntryState, IDLE_ENTRY_STATE } from "./entry-state";
 import { instrumentQueryRun, settleQueryRun } from "./instrumentQueryRun";
-import { ResourceClutch } from "./ResourceClutch";
 
-import type { TQueryCacheEntryInternals } from "../cache/QueryCacheEntry";
-import type { EnvironmentMonitor, TEnvironmentEvent } from "../revalidator";
+import type { TEnvironmentEvent } from "../revalidator";
 import type { TQueryRunLifecycle } from "./instrumentQueryRun";
 import type {
   IQueryCacheEntryOptions,
@@ -40,21 +38,8 @@ import type {
 } from "@/query/types";
 import type { ReadonlySignal } from "@/signals";
 
-interface IResourceRevalidation<TArgs, TData> {
-  invalidateOn: TInvalidateOnOptions<TArgs, TData>;
-  environment: EnvironmentMonitor;
-}
-
-// ==================== Resource ====================
-
 /**
  * Data-fetching abstraction with caching and SWR.
- *
- * Each unique set of serialized arguments maps to a single {@link QueryCacheEntry}.
- * Entries are retained for `retentionTime` ms after the last subscriber unsubscribes.
- *
- * @template TArgs - Query argument type.
- * @template TData - Query return data type.
  */
 export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData, TError> {
   private readonly _cache = unstable_KeyedSignal.state<QueryCacheEntry<TArgs, TData>>();
@@ -74,22 +59,7 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
   private readonly _entryInternals: TQueryCacheEntryInternals<TData>;
   private readonly _revalidation?: IResourceRevalidation<TArgs, TData>;
   private readonly _intervalClocks = new Map<QueryCacheEntry<TArgs, TData>, IntervalClock<TArgs, TData>>();
-  private _streamPatchWarned = false;
-  /**
-   * @internal Read by {@link ResourceClutch} to build its placeholder state.
-   * See {@link TResourceOptions.placeholderData}.
-   */
-  readonly _placeholderData: IResourceConfig<TArgs, TData>["placeholderData"];
 
-  /**
-   * @param config - The resource's configuration.
-   * @param entryInternals - Core-only wiring for the library's own resources
-   *   (the projection resource's in-place revalidation), handed to every
-   *   entry along with the resource's own lifecycle wiring. Not part of the
-   *   public {@link IResourceConfig}.
-   * @param revalidation - Api-owned automatic revalidation wiring. Not part
-   *   of the public resource configuration.
-   */
   constructor(
     config: IResourceConfig<TArgs, TData>,
     entryInternals: TQueryCacheEntryInternals<TData> = {},
@@ -524,7 +494,7 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
         queryFn: wrappedQueryFn,
         retentionTime: this._entryRetentionTime(keyed),
         keyedArgs: keyed,
-        resourceKey: this._key,
+        devtoolsKeyPrefix: this._key,
         mapError: this._mapError,
         errorSource: "query",
         initialState,

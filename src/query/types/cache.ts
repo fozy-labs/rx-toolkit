@@ -4,15 +4,6 @@ import type { ReadonlySignal, SignalLifecycleHook, TBeforeDevtoolsPushFn } from 
 
 // ==================== Cache Options ====================
 
-export interface ICacheEntryOptions<TState> {
-  hooks?: SignalLifecycleHook<TState>[];
-  onActive?: () => void;
-  onMelting?: () => void;
-  retentionTime: number | false | ((state: TState) => number | false);
-  devtoolsKey: string;
-  beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TState>;
-}
-
 export interface TWaitForOptions {
   /**
    * Hold the entry while waiting, as a subscriber does: it turns active — a
@@ -25,10 +16,14 @@ export interface TWaitForOptions {
 
 // ==================== QueryCacheEntry Options & Interface ====================
 
-export interface IQueryCacheEntryOptions<TArgs, TData>
-  extends Omit<ICacheEntryOptions<TQueryEntryState<TArgs, TData>>, "devtoolsKey"> {
+export interface IQueryCacheEntryOptions<TArgs, TData> {
   keyedArgs: TKeyed<TArgs>;
-  resourceKey?: string;
+  hooks?: SignalLifecycleHook<TQueryEntryState<TArgs, TData>>[];
+  onActive?: () => void;
+  onMelting?: () => void;
+  retentionTime: number | false | ((state: TQueryEntryState<TArgs, TData>) => number | false);
+  devtoolsKeyPrefix?: string;
+  beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TQueryEntryState<TArgs, TData>>;
   queryFn: (keyedArgs: TKeyed<TArgs>, signal: AbortSignal) => TQueryFnResult<TData>;
   mapError?: (error: unknown) => unknown;
   /** Suppresses the initial request. A stale entry loads on its first hold. */

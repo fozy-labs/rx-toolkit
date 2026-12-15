@@ -485,13 +485,13 @@ describe("QueryCacheEntry — retention", () => {
   /** An entry parked in `success`, so every retention cycle observes a settled state. */
   async function createSettledEntry(
     retentionTime: IQueryCacheEntryOptions<number, string>["retentionTime"],
-    resourceKey?: string,
+    devtoolsKeyPrefix?: string,
   ): Promise<QueryCacheEntry<number, string>> {
     const entry = createEntry<number, string>({
       keyedArgs: toKeyed(1),
       queryFn: async () => "data",
       retentionTime,
-      resourceKey,
+      devtoolsKeyPrefix,
     });
     await flushMicrotasks();
     return entry;

@@ -58,7 +58,7 @@ function createEntry<TArgs, TData>(
 ) {
     return new QueryCacheEntry<TArgs, TData>({
         retentionTime: false,
-        resourceKey: "user",
+        devtoolsKeyPrefix: "user",
         ...overrides,
     });
 }
@@ -228,7 +228,7 @@ describe("query devtools — action names", () => {
             {
                 keyedArgs: toKeyed(1),
                 queryFn: async () => "from-query",
-                resourceKey: "user",
+                devtoolsKeyPrefix: "user",
                 retentionTime: false,
             },
             { coldLoad: async () => ({ data: "from-cold-load" }) },
