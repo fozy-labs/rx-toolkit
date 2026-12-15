@@ -45,7 +45,7 @@ export const Machine = {
     machine: TMachine<TArgs, TData>,
   ): machine is (MachinePending<TArgs, TData> | MachineInvalidating<TArgs, TData> | MachineSuccess<TArgs, TData>)
   & TRunning {
-    return machine.state.inFlightMeta !== null;
+    return machine.state.inFlight !== null;
   },
 
   of<TArgs, TData>(

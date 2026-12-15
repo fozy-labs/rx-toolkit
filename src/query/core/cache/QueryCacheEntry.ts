@@ -1,6 +1,6 @@
 import { isObservable } from "rxjs";
 
-import { assertUnreachable, reportUnhandledError } from "@/common/utils";
+import { assertUnreachable } from "@/common/utils";
 import { Batcher } from "@/signals";
 import { untracked } from "@/signals/base/untracked";
 
@@ -41,13 +41,13 @@ export class QueryCacheEntry<TArgs, TData>
     const initialState: TQueryEntryState<TArgs, TData> = initial?.status === "success"
       ? {
         payload: { ...initial, updatedAt: initial.updatedAt ?? Date.now(), error: null, patchState: null },
-        inFlightMeta: null,
+        inFlight: null,
       } : {
         payload: {
           ...pendingEntryPayload(initial ? initial.args : options.keyedArgs.value),
           isStale: initial?.isStale ?? false,
         },
-        inFlightMeta: null,
+        inFlight: null,
       };
 
     const devtoolsKey = options.resourceKey
@@ -134,6 +134,7 @@ export class QueryCacheEntry<TArgs, TData>
    * Re-execute the query after a failure
    */
   retry(actionName?: string): boolean {
+    if (this.isCompleted) return false;
     const machine = this.getMachine();
 
     if (machine.status !== "error" && machine.status !== "invalidate-error") {
@@ -160,7 +161,8 @@ export class QueryCacheEntry<TArgs, TData>
       if (Machine.hasData(current) && current.patchState) {
         const finished = current.finishPatch();
         finished.commit("[rxt] Patch-settled");
-        if (finished.violated) this.invalidate();
+        // A patch may predate the current stream. Let its next emission restore the base.
+        if (finished.violated && !finished.state.inFlight?.isStreamReceived) this.invalidate();
       }
     };
 
@@ -168,9 +170,7 @@ export class QueryCacheEntry<TArgs, TData>
 
     newMachine.commit(actionName ?? "[rxt] Patch");
 
-    // While a query stream is open, incoming emissions rebase over the patch
-    // — let the owner surface that (e.g. the resource's one-time warning).
-    if (this.peek().inFlightMeta?.inFlightType === "stream") this._onStreamPatch?.();
+    if (newMachine.state.inFlight?.isStreamReceived) this._onStreamPatch?.();
 
     return handle;
   }
@@ -180,14 +180,14 @@ export class QueryCacheEntry<TArgs, TData>
   }
 
   override complete(): void {
-    this.peek().inFlightMeta?.abortController.abort();
+    this.peek().inFlight?.abortController.abort();
     super.complete();
   }
   // ==================== Protected ====================
 
   private _onActive(): void {
-    const { payload, inFlightMeta } = this.peek();
-    if (payload.isStale && !inFlightMeta) this.invalidate();
+    const { payload, inFlight } = this.peek();
+    if (payload.isStale && !inFlight) this.invalidate();
   }
 
   // ==================== Private ====================
@@ -213,11 +213,7 @@ export class QueryCacheEntry<TArgs, TData>
   }
 
   private readonly _setMachine = (machine: MachineBase<TArgs, TData>, actionName?: string): void => {
-    try {
-      this.set(machine.state, actionName);
-    } catch (error) {
-      reportUnhandledError(error);
-    }
+    super.set(machine.state, actionName);
   };
 
   /**
@@ -230,7 +226,7 @@ export class QueryCacheEntry<TArgs, TData>
     const controller = new AbortController();
 
     runningMachine
-      .start({ inFlightType: "req", abortController: controller })
+      .start({ isStreamReceived: false, abortController: controller })
       .commit(actionName);
     if (controller.signal.aborted) return;
 
@@ -244,9 +240,9 @@ export class QueryCacheEntry<TArgs, TData>
     if (isObservable(result)) {
       // The query may have synchronously patched, invalidated or replaced this run.
       const machine = this.getMachine();
-      if (controller.signal.aborted || machine.state.inFlightMeta?.abortController !== controller) return;
+      if (controller.signal.aborted || machine.state.inFlight?.abortController !== controller) return;
       if (machine.status !== "pending" && machine.status !== "invalidating") return;
-      machine.start({ inFlightType: "stream", abortController: controller }).commit("[rxt] Stream opened");
+      machine.start({ isStreamReceived: true, abortController: controller }).commit("[rxt] Stream opened");
       if (!controller.signal.aborted) untracked(() => this._subscribeStream(result, controller));
       return;
     }
@@ -303,6 +299,7 @@ export class QueryCacheEntry<TArgs, TData>
         hasEmitted = true;
 
         const machine = this.getMachine();
+        if (machine.state.inFlight?.abortController !== controller) return;
 
         switch (machine.status) {
           case "pending":
@@ -329,14 +326,14 @@ export class QueryCacheEntry<TArgs, TData>
         removeListener();
         if (controller.signal.aborted) return;
         const machine = this.getMachine();
-        if (!Machine.isRunning(machine) || machine.state.inFlightMeta.abortController !== controller) return;
+        if (!Machine.isRunning(machine) || machine.state.inFlight.abortController !== controller) return;
         this._settle(machine.fail(this._normalizeError(error)), "[rxt] Stream error");
       },
       complete: () => {
         removeListener();
         if (controller.signal.aborted) return;
         const machine = this.getMachine();
-        if (!Machine.isRunning(machine) || machine.state.inFlightMeta.abortController !== controller) return;
+        if (!Machine.isRunning(machine) || machine.state.inFlight.abortController !== controller) return;
         if (!hasEmitted) {
           this._settle(machine.fail(this._normalizeError(new EmptyStreamError())), "[rxt] Stream empty");
         } else {
@@ -350,6 +347,7 @@ export class QueryCacheEntry<TArgs, TData>
       return;
     }
 
+    if (subscription.closed) return;
     controller.signal.addEventListener("abort", listener, { once: true });
   }
 }

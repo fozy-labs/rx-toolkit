@@ -23,11 +23,11 @@ export class MachineSuccess<TArgs, TData> extends MachineWithData<TArgs, TData, 
     data: TData,
     publish: TCommit<TArgs, TData>,
   ): MachineSuccess<TArgs, TData> | MachineInvalidating<TArgs, TData> {
-    const { payload, inFlightMeta } = state;
+    const { payload, inFlight } = state;
     if (!payload.patchState) {
       return new MachineSuccess<TArgs, TData>({
         payload: { ...payload, status: "success", data, error: null, updatedAt: Date.now() },
-        inFlightMeta: inFlightMeta?.inFlightType === "stream" ? inFlightMeta : null,
+        inFlight: inFlight?.isStreamReceived ? inFlight : null,
       }, publish);
     }
 
@@ -44,7 +44,7 @@ export class MachineSuccess<TArgs, TData> extends MachineWithData<TArgs, TData, 
   fail(error: unknown): MachineInvalidateError<TArgs, TData> {
     return new MachineInvalidateError<TArgs, TData>({
       payload: { ...this.state.payload, status: "invalidate-error", error },
-      inFlightMeta: null,
+      inFlight: null,
     }, this.publish);
   }
 

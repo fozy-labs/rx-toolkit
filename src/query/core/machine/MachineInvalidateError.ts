@@ -19,14 +19,14 @@ export class MachineInvalidateError<TArgs, TData>
   invalidate(): MachineInvalidating<TArgs, TData> {
     return new MachineInvalidating<TArgs, TData>({
       payload: { ...this.state.payload, status: "invalidating", error: null, isStale: false },
-      inFlightMeta: null,
+      inFlight: null,
     }, this.publish);
   }
 
   retry(): MachineInvalidating<TArgs, TData> {
     return new MachineInvalidating<TArgs, TData>({
       payload: { ...this.state.payload, status: "invalidating", isStale: false },
-      inFlightMeta: null,
+      inFlight: null,
     }, this.publish);
   }
 }

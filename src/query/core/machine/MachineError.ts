@@ -13,7 +13,7 @@ export class MachineError<TArgs, TData> extends MachineBase<TArgs, TData, TQuery
   retry(): MachinePending<TArgs, TData> {
     return new MachinePending<TArgs, TData>({
       payload: { ...this.state.payload, status: "pending", isStale: false },
-      inFlightMeta: null,
+      inFlight: null,
     }, this.publish);
   }
 
@@ -26,7 +26,7 @@ export class MachineError<TArgs, TData> extends MachineBase<TArgs, TData, TQuery
   invalidate(): MachinePending<TArgs, TData> {
     return new MachinePending<TArgs, TData>({
       payload: { ...this.state.payload, status: "pending", error: null, isStale: false },
-      inFlightMeta: null,
+      inFlight: null,
     }, this.publish);
   }
 }

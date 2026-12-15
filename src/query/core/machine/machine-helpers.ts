@@ -27,7 +27,7 @@ export function snapshotEntryState<TArgs, TData>(snapshot: {
 }): TQueryEntrySuccessState<TArgs, TData> {
   return {
     payload: { ...snapshot, status: "success", error: null, patchState: null, isStale: false },
-    inFlightMeta: null,
+    inFlight: null,
   };
 }
 
@@ -73,7 +73,7 @@ export function buildDataState<TArgs, TData>(
   patchState: TPatchState<TData> | null,
   updatedAt?: number,
 ): TDataState<TArgs, TData> {
-  const { payload, inFlightMeta } = base;
+  const { payload, inFlight } = base;
   const fields = {
     args: payload.args,
     data,
@@ -86,7 +86,7 @@ export function buildDataState<TArgs, TData>(
     case "success": {
       return {
         payload: { ...fields, status, error: null },
-        inFlightMeta: inFlightMeta?.inFlightType === "stream" ? inFlightMeta : null,
+        inFlight: inFlight?.isStreamReceived ? inFlight : null,
       };
     }
     case "invalidating": {
@@ -95,14 +95,14 @@ export function buildDataState<TArgs, TData>(
       // invalidating one must not lose the retried failure.
       return {
         payload: { ...fields, status, error: payload.status === "invalidating" ? payload.error : null },
-        inFlightMeta,
+        inFlight,
       };
     }
     case "invalidate-error": {
       if (!isDataState(base)) {
         throw new Error("Cannot build invalidate-error from non-data state");
       }
-      return { payload: { ...fields, status, error: payload.error }, inFlightMeta: null };
+      return { payload: { ...fields, status, error: payload.error }, inFlight: null };
     }
   }
 }
@@ -140,7 +140,7 @@ export function withDataState<TArgs, TData>(
 export function consistencyViolation<TArgs, TData>(
   currentState: TDataState<TArgs, TData>,
 ): TQueryEntryInvalidatingState<TArgs, TData> {
-  const { payload, inFlightMeta } = currentState;
+  const { payload, inFlight } = currentState;
   return {
     payload: {
       ...payload,
@@ -148,7 +148,7 @@ export function consistencyViolation<TArgs, TData>(
       error: payload.status === "invalidating" ? payload.error : null,
       patchState: { originalData: payload.data, patches: [], isConsistencyViolation: true },
     },
-    inFlightMeta,
+    inFlight,
   };
 }
 
@@ -195,8 +195,8 @@ export function replayPatches<TArgs, TData, TStatus extends TDataStatus>(
 
   if (!result.ok) {
     const state = consistencyViolation(currentState);
-    if (state.inFlightMeta?.inFlightType === "req") {
-      state.inFlightMeta = null;
+    if (state.inFlight?.isStreamReceived === false) {
+      state.inFlight = null;
       state.payload.isStale = true;
     }
     return { ok: false, state };

@@ -20,17 +20,15 @@ export type TArgsOrVoidOrSkip<TArgs> = TArgs extends void ? void | typeof SKIP :
  */
 export type TQueryEntryStatus = "pending" | "success" | "error" | "invalidating" | "invalidate-error";
 
-export type TInFlightMetaReq = {
-  inFlightType: "req";
+export type TInFlight = {
+  isStreamReceived: false;
   abortController: AbortController;
 };
 
-export type TInFlightMetaStream = {
-  inFlightType: "stream";
+export type TInFlightStream = {
+  isStreamReceived: true;
   abortController: AbortController;
 };
-
-export type TInFlightMeta = TInFlightMetaReq | TInFlightMetaStream;
 
 // In the in-flight states (`pending`, `invalidating`) `error` is the failure the
 // run retries: a load started by `retry()` carries it until the run settles,
@@ -46,8 +44,7 @@ export interface TQueryEntryPendingState<TArgs> {
     updatedAt: null;
     isStale: boolean;
   };
-  /** QueryEntry can initialize in pending without inFlightMeta */
-  inFlightMeta: TInFlightMeta | null;
+  inFlight: TInFlight | TInFlightStream | null;
 }
 
 export interface TQueryEntrySuccessState<TArgs, TData> {
@@ -60,7 +57,7 @@ export interface TQueryEntrySuccessState<TArgs, TData> {
     patchState: TPatchState<TData> | null;
     isStale: boolean;
   };
-  inFlightMeta: TInFlightMetaStream | null;
+  inFlight: TInFlightStream | null;
 }
 
 export interface TQueryEntryErrorState<TArgs> {
@@ -72,7 +69,7 @@ export interface TQueryEntryErrorState<TArgs> {
     updatedAt: null;
     isStale: boolean;
   };
-  inFlightMeta: null;
+  inFlight: null;
 }
 
 export interface TQueryEntryInvalidatingState<TArgs, TData> {
@@ -85,7 +82,7 @@ export interface TQueryEntryInvalidatingState<TArgs, TData> {
     patchState: TPatchState<TData> | null;
     isStale: boolean;
   };
-  inFlightMeta: TInFlightMeta | null;
+  inFlight: TInFlight | TInFlightStream | null;
 }
 
 export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
@@ -98,7 +95,7 @@ export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
     patchState: TPatchState<TData> | null;
     isStale: boolean;
   };
-  inFlightMeta: null;
+  inFlight: null;
 }
 
 /**
