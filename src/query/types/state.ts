@@ -102,8 +102,6 @@ export interface TResourceClutchStateMethods {
    * cancelled, trailed or joined. A `console.warn` and no-op on row 7.
    */
   invalidate: (opts?: TInvalidateOptions) => void;
-  /** @deprecated Renamed to {@link invalidate}. Will be removed in 0.14.0. */
-  refresh: () => void;
 }
 
 /** Loading flags shared by every settled (non-pending) variant. */
@@ -267,8 +265,6 @@ export interface TInfiniteResourceState<TArgs, TData, TError = unknown> {
    * which is retried.
    */
   invalidate: (opts?: TInvalidateOptions) => void;
-  /** @deprecated Renamed to {@link invalidate}. Will be removed in 0.14.0. */
-  refresh: () => void;
   /** Drop every page after the first one. */
   reset: () => void;
 }

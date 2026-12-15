@@ -38,11 +38,7 @@ export interface ICommand<TArgs, TData, TError = unknown> {
   getEntry(entryKey: string): IQueryCacheEntry<TArgs, TData> | null;
   getEntry$(entryKey: string): IQueryCacheEntry<TArgs, TData> | null;
   createClutch(entryKey?: string): ICommandClutch<TArgs, TData, TError>;
-  /** @deprecated Renamed to {@link createClutch}. Will be removed in 0.14.0. */
-  createAgent(entryKey?: string): ICommandClutch<TArgs, TData, TError>;
   bind(args: TArgsOrKeyed<TArgs>, entryKey?: string): TBoundCommand<TArgs, TData, TError>;
-  /** @deprecated Renamed to {@link bind}. Will be removed in 0.14.0. */
-  pack(args: TArgsOrKeyed<TArgs>, entryKey?: string): TBoundCommand<TArgs, TData, TError>;
 }
 
 // ==================== Bound Descriptor ====================
@@ -110,8 +106,6 @@ export interface ICommandClutch<TArgs, TData, TError = unknown> {
   trigger(args: TArgsOrKeyed<TArgs>, entryKey?: string): TTriggerPromise<TData, TError>;
   /** Bind the clutch to a cache-entry key: it observes that entry's state. */
   setEntryKey(entryKey: string): void;
-  /** @deprecated Renamed to {@link setEntryKey}. Will be removed in 0.14.0. */
-  setKey(entryKey: string): void;
   /** Re-execute the tracked mutation after it failed. No-op unless in the `error` state. */
   retry(): void;
 }
@@ -245,14 +239,3 @@ export interface ICommandConfig<TArgs, TData> {
   /** Called every time `queryFn` starts. See lifecycle hooks documentation. */
   onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
 }
-
-// ==================== Deprecated Aliases ====================
-
-/** @deprecated Renamed to {@link ICommandClutch}. Will be removed in 0.14.0. */
-export type ICommandAgent<TArgs, TData, TError = unknown> = ICommandClutch<TArgs, TData, TError>;
-
-/** @deprecated Renamed to {@link TBoundCommand}. Will be removed in 0.14.0. */
-export type TPackedCommand<TArgs, TData, TError = unknown> = TBoundCommand<TArgs, TData, TError>;
-
-/** @deprecated Renamed to {@link TBound}. Will be removed in 0.14.0. */
-export type TPacked<TArgs, TData, TError = unknown> = TBound<TArgs, TData, TError>;

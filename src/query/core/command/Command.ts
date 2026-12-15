@@ -347,11 +347,6 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     return new CommandClutch<TArgs, TData, TError>(this, entryKey);
   }
 
-  /** @deprecated Renamed to {@link createClutch}. Will be removed in 0.14.0. */
-  createAgent(entryKey?: string): ICommandClutch<TArgs, TData, TError> {
-    return this.createClutch(entryKey);
-  }
-
   /**
    * Bundle this command with arguments (and an optional cache-entry key) into an
    * inert {@link TBoundCommand} descriptor. Nothing is executed — the consumer
@@ -364,11 +359,6 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
    */
   bind(args: TArgsOrKeyed<TArgs>, entryKey?: string): TBoundCommand<TArgs, TData, TError> {
     return { kind: "command", command: this, args, entryKey };
-  }
-
-  /** @deprecated Renamed to {@link bind}. Will be removed in 0.14.0. */
-  pack(args: TArgsOrKeyed<TArgs>, entryKey?: string): TBoundCommand<TArgs, TData, TError> {
-    return this.bind(args, entryKey);
   }
 
   /** Clear all cache entries. Called by createApi.resetAll(). */

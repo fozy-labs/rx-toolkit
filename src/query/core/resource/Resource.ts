@@ -10,7 +10,7 @@ import { snapshotEntryState } from "../machine/machine-helpers";
 import { IntervalClock } from "../revalidator";
 
 import { buildEntryState, IDLE_ENTRY_STATE } from "./entry-state";
-import { instrumentQueryRun, settleQueryRun } from "./instrumentQueryRun";
+import { instrumentQueryRun } from "./instrumentQueryRun";
 
 import type { TEnvironmentEvent } from "../revalidator";
 import type { TQueryRunLifecycle } from "./instrumentQueryRun";
@@ -55,15 +55,9 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
   private readonly _onQueryStarted;
   private readonly _allowStreamPatches: boolean;
   private readonly _invalidateInFlight: TInFlightPolicy | undefined;
-  /** Core-only wiring handed to every entry (see {@link TQueryCacheEntryInternals}). */
-  private readonly _entryInternals: TQueryCacheEntryInternals<TData>;
-  private readonly _revalidation?: IResourceRevalidation<TArgs, TData>;
-  private readonly _intervalClocks = new Map<QueryCacheEntry<TArgs, TData>, IntervalClock<TArgs, TData>>();
 
   constructor(
     config: IResourceConfig<TArgs, TData>,
-    entryInternals: TQueryCacheEntryInternals<TData> = {},
-    revalidation?: IResourceRevalidation<TArgs, TData>,
   ) {
     this._queryFn = config.queryFn;
     this._key = config.key;
@@ -75,9 +69,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
     this._onQueryStarted = config.onQueryStarted;
     this._allowStreamPatches = config.allowStreamPatches ?? false;
     this._invalidateInFlight = config.invalidateInFlight;
-    this._entryInternals = { ...entryInternals, onPromiseRunSettled: settleQueryRun };
-    this._placeholderData = config.placeholderData;
-    this._revalidation = revalidation;
 
     if (config.snapshot) {
       for (const [key, snap] of Object.entries(config.snapshot.entries)) {
@@ -89,8 +80,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
         });
       }
     }
-
-    this._revalidation?.environment.subscribe((event) => this._onEnvironmentEvent(event));
   }
 
   // ==================== Public API ====================
@@ -118,14 +107,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
     if (entry) {
       entry.invalidate(opts);
     }
-  }
-
-  /**
-   * @deprecated Renamed to {@link invalidate}. Will be removed in 0.14.0.
-   * @param args - Query arguments identifying the cache entry.
-   */
-  refresh(args: TArgsOrKeyed<TArgs>): void {
-    this.invalidate(args);
   }
 
   /**
@@ -219,11 +200,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
     return new ResourceClutch<TArgs, TData, TError>(this);
   }
 
-  /** @deprecated Renamed to {@link createClutch}. Will be removed in 0.14.0. */
-  createAgent(): IResourceClutch<TArgs, TData, TError> {
-    return this.createClutch();
-  }
-
   /**
    * Serialize arguments into a cache key string.
    *
@@ -259,15 +235,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
    */
   bind(args: TArgsOrKeyed<TArgs>): TBoundResource<TArgs, TData, TError> {
     return { kind: "resource", resource: this, args };
-  }
-
-  /**
-   * @deprecated Renamed to {@link bind}. Will be removed in 0.14.0.
-   * @param args - Query arguments (or a {@link TKeyed} wrapper).
-   * @returns A `{ kind: "resource", resource, args }` descriptor.
-   */
-  pack(args: TArgsOrKeyed<TArgs>): TBoundResource<TArgs, TData, TError> {
-    return this.bind(args);
   }
 
   /**
@@ -526,20 +493,18 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
     return entry;
   }
 
-  /**
-   * Revive a snapshot entry as settled data. A stale one is marked instead of
-   * re-queried: hydration creates entries nobody holds yet, and the query
-   * goes out with the first hold — a subscription, `ensure` or `fetch`.
-   */
-  private _hydrateEntry(key: string, meta: { args: TArgs; data: TData; updatedAt: number; isStale: boolean }): void {
+  private _hydrateEntry(
+    key: string,
+    meta: { args: TArgs; data: TData; updatedAt: number; isStale: boolean },
+  ): void {
     const initialState = snapshotEntryState<TArgs, TData>(meta);
 
-    const keyed = toKeyedUtil<TArgs>(meta.args, this._serializeArgs);
+    const keyed = this.toKeyed(meta.args);
 
     // Verify key matches
     if (keyed.key !== key) {
       console.warn(
-        `[rx-toolkit] Snapshot hydration skipped: expected key "${key}" but serialized args produced key "${keyed.key}".`,
+        `[rxt] Snapshot hydration skipped: expected key "${key}" but serialized args produced key "${keyed.key}".`,
       );
       return;
     }

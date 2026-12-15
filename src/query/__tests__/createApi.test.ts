@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import { createApi } from "@/query/api/createApi";
 import { CURRENT_SNAPSHOT_VERSION } from "@/query/constants";
-import { composeHooks } from "@/query/core/api";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type {
     IPlugin,
@@ -871,101 +870,6 @@ describe("createApi — snapshot hydration", () => {
         expect(entries).toHaveLength(1);
         expect(entries[0].state$.peek().status).toBe("success");
         expect(entries[0].state$.peek().data).toBe("cached-data");
-    });
-});
-
-// ==================== Lifecycle Hooks (composeHooks) ====================
-
-describe("composeHooks", () => {
-    it("no hooks → returns undefined", () => {
-        expect(composeHooks()).toBeUndefined();
-    });
-
-    it("all undefined → returns undefined", () => {
-        expect(composeHooks(undefined, undefined, undefined)).toBeUndefined();
-    });
-
-    it("single present hook → returned as-is", () => {
-        const hook = vi.fn();
-        expect(composeHooks(hook, undefined)).toBe(hook);
-        expect(composeHooks(undefined, hook)).toBe(hook);
-        expect(composeHooks(undefined, hook, undefined)).toBe(hook);
-    });
-
-    it("two present → returns composed function that calls both", async () => {
-        const apiHook = vi.fn();
-        const localHook = vi.fn();
-        const composed = composeHooks(apiHook, localHook)!;
-
-        expect(composed).toBeTypeOf("function");
-        await composed("arg1", "arg2");
-
-        expect(apiHook).toHaveBeenCalledWith("arg1", "arg2");
-        expect(localHook).toHaveBeenCalledWith("arg1", "arg2");
-    });
-
-    it("three present → all called with the same args", async () => {
-        const hookA = vi.fn();
-        const hookB = vi.fn();
-        const hookC = vi.fn();
-        const composed = composeHooks(hookA, undefined, hookB, hookC)!;
-
-        await composed("arg", "ctx");
-
-        expect(hookA).toHaveBeenCalledWith("arg", "ctx");
-        expect(hookB).toHaveBeenCalledWith("arg", "ctx");
-        expect(hookC).toHaveBeenCalledWith("arg", "ctx");
-    });
-
-    it("a hook error does not prevent the other hooks from running", async () => {
-        const apiHook = vi.fn(() => {
-            throw new Error("api-error");
-        });
-        const localHook = vi.fn();
-        const composed = composeHooks(apiHook, localHook)!;
-
-        // Should not throw
-        await composed("a", "ctx");
-        expect(localHook).toHaveBeenCalledWith("a", "ctx");
-    });
-
-    it("a hook error does not cause unhandled rejection", async () => {
-        const apiHook = vi.fn();
-        const localHook = vi.fn(() => {
-            throw new Error("local-error");
-        });
-        const composed = composeHooks(apiHook, localHook)!;
-
-        await expect(composed("a", "ctx")).resolves.toBeUndefined();
-        expect(apiHook).toHaveBeenCalled();
-    });
-
-    it("async hooks that reject → composed promise still resolves", async () => {
-        const apiHook = vi.fn(async () => {
-            throw new Error("async-api");
-        });
-        const localHook = vi.fn(async () => {
-            throw new Error("async-local");
-        });
-        const composed = composeHooks(apiHook, localHook)!;
-
-        await expect(composed("a", "ctx")).resolves.toBeUndefined();
-        expect(apiHook).toHaveBeenCalled();
-        expect(localHook).toHaveBeenCalled();
-    });
-
-    it("a hook is not blocked by a long-lived preceding hook", async () => {
-        // Documented lifecycle pattern: a hook may await $cacheEntryRemoved and
-        // stay pending for the entry's whole lifetime. The other hooks must not
-        // wait for it to settle.
-        const apiHook = vi.fn(() => new Promise<void>(() => {}));
-        const localHook = vi.fn();
-        const composed = composeHooks(apiHook, localHook)!;
-
-        void composed("a", "ctx");
-        await flushMicrotasks();
-
-        expect(localHook).toHaveBeenCalledWith("a", "ctx");
     });
 });
 

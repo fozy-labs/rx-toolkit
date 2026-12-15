@@ -17,21 +17,15 @@ export interface IResource<TArgs, TData, TError = unknown> {
    * it is cancelled, trailed or joined.
    */
   invalidate(args: TArgsOrKeyed<TArgs>, opts?: TInvalidateOptions): void;
-  /** @deprecated Renamed to {@link invalidate}. Will be removed in 0.14.0. */
-  refresh(args: TArgsOrKeyed<TArgs>): void;
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate: true): IQueryCacheEntry<TArgs, TData>;
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): IQueryCacheEntry<TArgs, TData> | null;
   getEntry$(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): ReadonlySignal<IQueryCacheEntry<TArgs, TData> | null>;
   getEntries(): IterableIterator<IQueryCacheEntry<TArgs, TData>>;
   createClutch(): IResourceClutch<TArgs, TData, TError>;
-  /** @deprecated Renamed to {@link createClutch}. Will be removed in 0.14.0. */
-  createAgent(): IResourceClutch<TArgs, TData, TError>;
   serialize(args: TArgsOrKeyed<TArgs>): string;
   toKeyed(args: TArgsOrKeyed<TArgs>): TKeyed<TArgs>;
   getState(args: TArgsOrVoid<TArgs>): TResourceEntryState<TArgs, TData, TError>;
   bind(args: TArgsOrKeyed<TArgs>): TBoundResource<TArgs, TData, TError>;
-  /** @deprecated Renamed to {@link bind}. Will be removed in 0.14.0. */
-  pack(args: TArgsOrKeyed<TArgs>): TBoundResource<TArgs, TData, TError>;
   /** Resolve with cached data, loading it first when absent. Rejects on failure/abort. */
   ensure(args: TArgsOrKeyed<TArgs>, options?: TResourceEnsureOptions): Promise<TData>;
   /** Resolve with the result of a fresh query. Rejects on failure/abort. */
@@ -128,11 +122,6 @@ export interface TBoundResource<TArgs, TData, TError = unknown> {
   resource: IResource<TArgs, TData, TError>;
   args: TArgsOrKeyed<TArgs>;
 }
-
-// The entry state (returned by {@link IResource.getState}) is the clutch state
-// of a single cache entry: the same fields and flags, `dataSource` narrowed to
-// `none | current` (one entry has neither previous nor placeholder data) and no
-// methods. Its matrix rows are 1, 2, 5, 6, 7, 9, 10 and 12.
 
 /** Row 1 — no cache entry exists for the given arguments. */
 export interface TResourceEntryIdleState extends TDataSlotNone {
@@ -242,11 +231,6 @@ export interface IResourceClutch<TArgs, TData, TError = unknown> {
    */
   switch(args: TArgsOrVoidOrSkip<TArgs>, options?: TClutchSwitchOptions): void;
   /**
-   * @deprecated Renamed to {@link switch}; the boolean `mark` argument became
-   * `{ markPending: true }`. Will be removed in 0.14.0.
-   */
-  set(args: TArgsOrVoidOrSkip<TArgs>, mark?: boolean): void;
-  /**
    * Take over `source`'s data as this clutch's SWR fallback — what `switch`
    * keeps from the previous args on a single clutch, for consumers that
    * replace the clutch instead (one clutch per args). Reads `source` once; it
@@ -260,8 +244,6 @@ export interface IResourceClutch<TArgs, TData, TError = unknown> {
    * it is cancelled, trailed or joined.
    */
   invalidate(opts?: TInvalidateOptions): void;
-  /** @deprecated Renamed to {@link invalidate}. Will be removed in 0.14.0. */
-  refresh(): void;
   /**
    * Promise resolving once the clutch has something to render: any data
    * became available (`hasData` — fresh, previous or placeholder) or the
@@ -275,7 +257,7 @@ export interface IResourceClutch<TArgs, TData, TError = unknown> {
   get args(): TArgs | null;
 }
 
-// ==================== Resource Options ====================
+// ==================== Query Function ====================
 
 /**
  * What a resource's queryFn may return.
@@ -292,31 +274,23 @@ export interface IResourceClutch<TArgs, TData, TError = unknown> {
  */
 export type TQueryFnResult<TData> = Promise<TData> | Observable<TData>;
 
-export interface TResourceOptions<TArgs, TData> {
+// ==================== Resource Config (internal) ====================
+
+/** What a `Resource` is constructed with; {@link TResourceOptions} builds on it. */
+export interface IResourceConfig<TArgs, TData> {
   queryFn: (args: TArgs, abortSignal: AbortSignal) => TQueryFnResult<TData>;
   key?: string;
+  /** See {@link TResourceOptions.retentionTime}. The Api always supplies one. */
+  retentionTime: TRetentionTime<TArgs, Exclude<TResourceEntryState<TArgs, TData>, TResourceEntryIdleState>>;
+  serializeArgs: (args: TArgs) => string;
   /**
-   * How long an entry of this resource is kept after its last subscriber
-   * leaves; falls back to the api-level `resourceRetentionTime`. The function
-   * form decides per entry — see {@link TRetentionTime} for when it runs and
-   * how its result is normalized. `state` is the row {@link IResource.getState}
-   * reports for those arguments; the entry exists whenever the function runs,
-   * so the `idle` row is excluded.
+   * Normalizes raw query errors before they enter the entry's state. The Api always
+   * supplies one (identity when the consumer configured no `mapError`);
+   * defaults to identity if constructed directly. See {@link TMapError}.
    */
-  retentionTime?: TRetentionTime<TArgs, Exclude<TResourceEntryState<TArgs, TData>, TResourceEntryIdleState>>;
-  /**
-   * Revalidate this resource when the environment changes or on an interval.
-   * Each supplied key replaces the api default for that key; `false` disables
-   * all automatic revalidation for this resource.
-   */
-  invalidateOn?: TInvalidateOnOptions<TArgs, TData> | false;
-  serializeArgs?: (args: TArgs) => string;
-  /** See {@link TLifecycleHookOption} for the array form. */
-  onCacheEntryAdded?: TLifecycleHookOption<(args: TArgs, ctx: TCacheEntryAddedContext<TArgs, TData>) => void>;
-  /** See {@link TLifecycleHookOption} for the array form. */
-  onQueryStarted?: TLifecycleHookOption<
-    (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>
-  >;
+  mapError?: TMapError;
+  onCacheEntryAdded?: (args: TArgs, ctx: TCacheEntryAddedContext<TArgs, TData>) => void;
+  onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
   /**
    * Data to show while the arguments have nothing cached yet — rendered as
    * `dataSource: "placeholder"` and never written to the cache.
@@ -334,7 +308,8 @@ export interface TResourceOptions<TArgs, TData> {
    * present is how you keep the opposite order.
    */
   placeholderData?: (args: TArgs, previous: { data: TData; args: TArgs } | null) => { data: TData } | null;
-  snapshotValidTime?: number | false;
+  /** Pre-populated entries from snapshot hydration (key → snapshot meta). */
+  snapshot?: TResourceSnapshot;
   /**
    * When `false`, the resource neither contributes entries to `getSnapshot()`
    * nor hydrates from `initialSnapshot`, regardless of its `key`. For derived
@@ -360,38 +335,32 @@ export interface TResourceOptions<TArgs, TData> {
   invalidateInFlight?: TInFlightPolicy;
 }
 
-// ==================== Resource Config (internal) ====================
+// ==================== Resource Options ====================
 
-export interface IResourceConfig<TArgs, TData> {
-  queryFn: (args: TArgs, abortSignal: AbortSignal) => TQueryFnResult<TData>;
-  key?: string;
-  /** See {@link TResourceOptions.retentionTime}. The Api always supplies one. */
-  retentionTime: TRetentionTime<TArgs, Exclude<TResourceEntryState<TArgs, TData>, TResourceEntryIdleState>>;
-  serializeArgs: (args: TArgs) => string;
+export interface TResourceOptions<TArgs, TData>
+  extends Pick<
+    IResourceConfig<TArgs, TData>,
+    "queryFn" | "key" | "placeholderData" | "snapshotable" | "allowStreamPatches" | "invalidateInFlight"
+  >,
+  Partial<Pick<IResourceConfig<TArgs, TData>, "serializeArgs">> {
   /**
-   * Normalizes raw query errors before they enter the entry's state. The Api always
-   * supplies one (identity when the consumer configured no `mapError`);
-   * defaults to identity if constructed directly. See {@link TMapError}.
+   * How long an entry of this resource is kept after its last subscriber
+   * leaves; falls back to the api-level `resourceRetentionTime`. The function
+   * form decides per entry — see {@link TRetentionTime} for when it runs and
+   * how its result is normalized. `state` is the row {@link IResource.getState}
+   * reports for those arguments; the entry exists whenever the function runs,
+   * so the `idle` row is excluded.
    */
-  mapError?: TMapError;
-  onCacheEntryAdded?: (args: TArgs, ctx: TCacheEntryAddedContext<TArgs, TData>) => void;
-  onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
-  /** See {@link TResourceOptions.placeholderData}. */
-  placeholderData?: (args: TArgs, previous: { data: TData; args: TArgs } | null) => { data: TData } | null;
-  /** Pre-populated entries from snapshot hydration (key → snapshot meta). */
-  snapshot?: TResourceSnapshot;
-  /** When `false`, the resource is skipped by `Snapshotter.getSnapshot`. Defaults to `true`. */
-  snapshotable?: boolean;
-  /** See {@link TResourceOptions.allowStreamPatches}. Defaults to `false`. */
-  allowStreamPatches?: boolean;
-  /** See {@link TResourceOptions.invalidateInFlight}. Defaults to `"cancel"`. */
-  invalidateInFlight?: TInFlightPolicy;
+  retentionTime?: IResourceConfig<TArgs, TData>["retentionTime"];
+  /**
+   * Revalidate this resource when the environment changes or on an interval.
+   * Each supplied key replaces the api default for that key; `false` disables
+   * all automatic revalidation for this resource.
+   */
+  invalidateOn?: TInvalidateOnOptions<TArgs, TData> | false;
+  /** See {@link TLifecycleHookOption} for the array form. */
+  onCacheEntryAdded?: TLifecycleHookOption<NonNullable<IResourceConfig<TArgs, TData>["onCacheEntryAdded"]>>;
+  /** See {@link TLifecycleHookOption} for the array form. */
+  onQueryStarted?: TLifecycleHookOption<NonNullable<IResourceConfig<TArgs, TData>["onQueryStarted"]>>;
+  snapshotValidTime?: number | false;
 }
-
-// ==================== Deprecated Aliases ====================
-
-/** @deprecated Renamed to {@link IResourceClutch}. Will be removed in 0.14.0. */
-export type IResourceAgent<TArgs, TData, TError = unknown> = IResourceClutch<TArgs, TData, TError>;
-
-/** @deprecated Renamed to {@link TBoundResource}. Will be removed in 0.14.0. */
-export type TPackedResource<TArgs, TData, TError = unknown> = TBoundResource<TArgs, TData, TError>;

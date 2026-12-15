@@ -94,11 +94,6 @@ export class CommandClutch<TArgs, TData, TError = unknown> implements ICommandCl
     this._observeEntryKey(entryKey);
   }
 
-  /** @deprecated Renamed to {@link setEntryKey}. Will be removed in 0.14.0. */
-  setKey(entryKey: string): void {
-    this.setEntryKey(entryKey);
-  }
-
   retry = (): void => {
     this._tracking$.peek()?.current$.peek()?.retry();
   };

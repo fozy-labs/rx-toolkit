@@ -107,7 +107,6 @@ const SKIPPED_SLOT_STATE: TResourceClutchIdleState = Object.freeze({
   ...IDLE_ENTRY_STATE,
   retry: noop,
   invalidate: noop,
-  refresh: noop,
 });
 
 interface TSlot {

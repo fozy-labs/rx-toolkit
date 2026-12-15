@@ -435,23 +435,6 @@ describe("CommandClutch setEntryKey", () => {
         clutch.setEntryKey("no-such-key");
         expect(s.get().status).toBe("idle");
     });
-
-    it("the deprecated setKey alias forwards to setEntryKey", () => {
-        const mock = createMockCommand<string, string>();
-        mock.addEntry("k1", successState("a", "data-a"));
-
-        const clutch = new CommandClutch(mock.command);
-        const s = observe(clutch);
-
-        const setEntryKeySpy = vi.spyOn(clutch, "setEntryKey");
-
-        clutch.setKey("k1");
-
-        expect(setEntryKeySpy).toHaveBeenCalledTimes(1);
-        expect(setEntryKeySpy).toHaveBeenCalledWith("k1");
-        expect(s.get().status).toBe("success");
-        expect(s.get().data).toBe("data-a");
-    });
 });
 
 // ==================== 5. dispose ====================

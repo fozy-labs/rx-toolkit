@@ -1,9 +1,5 @@
 export * from "./api";
 export * from "./constants";
-// Deprecated utility to stack several lifecycle hooks (onQueryStarted /
-// onCacheEntryAdded) into a single option value — the options take an array
-// directly now. Removed in 0.14.0.
-export { composeHooks } from "./core/api";
 // Public so consumers can branch on it inside `mapError` (a command entry
 // evicted mid-flight surfaces this error through the typed envelope).
 // ProjectionItemMissingError likewise reaches consumers through a projection entry's

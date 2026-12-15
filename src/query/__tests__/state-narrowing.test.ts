@@ -287,7 +287,7 @@ describe("state narrowing — resource entry state", () => {
         /** The clutch rows a single cache entry can reach, methods stripped. */
         type TStrippedClutchState = TDistributiveOmit<
             Extract<ClutchState, { dataSource: "none" | "current" }>,
-            "retry" | "invalidate" | "refresh"
+            "retry" | "invalidate"
         >;
 
         const stripped = {} as TStrippedClutchState;
@@ -300,7 +300,7 @@ describe("state narrowing — resource entry state", () => {
         assertType<TStrippedClutchState>(toClutch);
 
         // No methods: the clutch's own members are absent from every variant.
-        assertType<IsExact<Extract<keyof EntryState, "retry" | "invalidate" | "refresh">, never>>(true as const);
+        assertType<IsExact<Extract<keyof EntryState, "retry" | "invalidate">, never>>(true as const);
     });
 });
 

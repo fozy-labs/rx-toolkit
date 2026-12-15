@@ -428,20 +428,6 @@ describe("Command.createClutch", () => {
         const clutch = command.createClutch("my-key");
         expect(clutch).toBeDefined();
     });
-
-    it("the deprecated createAgent alias forwards to createClutch", () => {
-        const command = createCommand<string, string>({
-            queryFn: async () => "data",
-        });
-
-        const createClutchSpy = vi.spyOn(command, "createClutch");
-
-        const clutch = command.createAgent("my-key");
-
-        expect(createClutchSpy).toHaveBeenCalledTimes(1);
-        expect(createClutchSpy).toHaveBeenCalledWith("my-key");
-        expect(typeof clutch.setEntryKey).toBe("function");
-    });
 });
 
 // ==================== bind ====================
@@ -489,20 +475,6 @@ describe("Command.bind", () => {
         await bound.command.execute(bound.args, bound.entryKey);
 
         expect(command.getEntry("k3")).not.toBeNull();
-    });
-
-    it("the deprecated pack alias forwards to bind", () => {
-        const queryFn = vi.fn(async (s: string) => `result-${s}`);
-        const command = createCommand<string, string>({ queryFn });
-
-        const bindSpy = vi.spyOn(command, "bind");
-
-        const bound = command.pack("hello", "k1");
-
-        expect(bindSpy).toHaveBeenCalledTimes(1);
-        expect(bindSpy).toHaveBeenCalledWith("hello", "k1");
-        expect(bound).toEqual({ kind: "command", command, args: "hello", entryKey: "k1" });
-        expect(queryFn).not.toHaveBeenCalled();
     });
 });
 

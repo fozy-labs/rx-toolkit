@@ -1746,61 +1746,9 @@ describe("ResourceClutch — a started unobserved clutch lets its entries expire
     });
 });
 
-// ==================== Deprecated aliases ====================
+// ==================== State methods ====================
 
-describe("ResourceClutch — deprecated aliases", () => {
-    it("set(args, mark) forwards to switch(args, { markPending: mark })", () => {
-        const t = harness();
-        const switchSpy = vi.spyOn(t.clutch, "switch");
-
-        t.clutch.set(1, true);
-        expect(switchSpy).toHaveBeenCalledTimes(1);
-        expect(switchSpy).toHaveBeenLastCalledWith(1, { markPending: true });
-
-        t.clutch.set(2);
-        expect(switchSpy).toHaveBeenCalledTimes(2);
-        expect(switchSpy).toHaveBeenLastCalledWith(2, { markPending: false });
-    });
-
-    it("set(args, true) marks an unstarted clutch as pending, exactly as markPending does", () => {
-        const t = harness();
-        t.clutch.set(1, true);
-        expectRow(t.state(), 2, { args: 1 });
-
-        const unmarked = t.resource.createClutch();
-        const unmarkedState = observe(unmarked);
-        unmarked.set(1);
-        expectRow(unmarkedState(), 1);
-    });
-
-    it("refresh() forwards to invalidate(), including through a destructured reference", async () => {
-        const t = harness();
-        await driveTo(t, 5);
-
-        const invalidateSpy = vi.spyOn(t.clutch, "invalidate");
-        const { refresh } = t.clutch;
-        refresh();
-
-        expect(invalidateSpy).toHaveBeenCalledTimes(1);
-        expectRow(t.state(), 6, { args: 1, data: "A1", dataArgs: 1 });
-
-        await t.ok("A1-v2");
-        expectRow(t.state(), 5, { args: 1, data: "A1-v2", dataArgs: 1 });
-    });
-
-    it("state$ exposes refresh as a forwarder to invalidate", async () => {
-        const t = harness();
-        expect(typeof t.state().refresh).toBe("function");
-
-        await driveTo(t, 5);
-
-        const invalidateSpy = vi.spyOn(t.clutch, "invalidate");
-        t.state().refresh();
-
-        expect(invalidateSpy).toHaveBeenCalledTimes(1);
-        expectRow(t.state(), 6, { args: 1, data: "A1", dataArgs: 1 });
-    });
-
+describe("ResourceClutch — state methods", () => {
     it("state$ delegates retry() and invalidate()", async () => {
         const t = harness();
         await driveTo(t, 5);

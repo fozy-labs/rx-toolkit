@@ -14,8 +14,7 @@ type TLifecycleHook<TArgs, TCtx> = (args: TArgs, ctx: TCtx) => void | Promise<vo
  * the runtime applies to a standalone lifecycle hook — so one failing hook never
  * prevents the others from running and the combined promise never rejects.
  *
- * Shared by {@link mergeHooks} (api-level + option-level merging) and by the
- * deprecated public `composeHooks`.
+ * Used by {@link mergeHooks} (api-level + option-level merging).
  */
 export function combineHooks<TArgs, TCtx>(
   hooks: ReadonlyArray<TLifecycleHook<TArgs, TCtx>>,

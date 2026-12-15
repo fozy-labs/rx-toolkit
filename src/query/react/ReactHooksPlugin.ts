@@ -50,12 +50,6 @@ export interface IReactHooksPluginHKT extends IPluginHKT {
   readonly projectionResourceType: ReactHooksProjectionResourceShape<this["_TArgs"], this["_TData"], this["_TError"]>;
 }
 
-/**
- * @deprecated Renamed to {@link IReactHooksPluginHKT} (type-prefix convention).
- * Will be removed in 0.14.0.
- */
-export type ReactHooksPluginHKT = IReactHooksPluginHKT;
-
 export class ReactHooksPlugin implements IPlugin {
   readonly name = "ReactHooksPlugin";
 

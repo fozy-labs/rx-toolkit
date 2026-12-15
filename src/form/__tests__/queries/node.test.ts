@@ -57,7 +57,6 @@ describe("query node", () => {
         expect(Object.isFrozen(state)).toBe(true);
         state.retry();
         state.invalidate();
-        state.refresh();
         await advance(LATENCY);
         expect(queryFn).not.toHaveBeenCalled();
         expect(entryArgs(resource)).toEqual([]);

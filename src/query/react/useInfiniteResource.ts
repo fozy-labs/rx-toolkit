@@ -157,11 +157,6 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
     }
   };
 
-  /** @deprecated Renamed to {@link invalidate}. Will be removed in 0.14.0. */
-  refresh = (): void => {
-    this.invalidate();
-  };
-
   /** See {@link TInfiniteResourceState.reset}. */
   reset = (): void => {
     const pages = this._pages$.peek();
@@ -210,7 +205,6 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
       error,
       fetchNext: this.fetchNext,
       invalidate: this.invalidate,
-      refresh: this.refresh,
       reset: this.reset,
     };
   }

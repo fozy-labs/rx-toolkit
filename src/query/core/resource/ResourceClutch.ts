@@ -229,14 +229,6 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
   }
 
   /**
-   * @deprecated Renamed to {@link switch}; the boolean `mark` argument became
-   * `{ markPending: true }`. Will be removed in 0.14.0.
-   */
-  set(args: TArgsOrVoidOrSkip<TArgs>, mark: boolean = false): void {
-    this.switch(args, { markPending: mark });
-  }
-
-  /**
    * Take over `source`'s data as this clutch's SWR fallback, exactly as
    * {@link ResourceClutch.switch} would keep the previous entry when the args
    * change on a single clutch: `source`'s current entry if it holds settled
@@ -290,11 +282,6 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
     }
 
     this._tracking$.peek()?.current$.peek()?.invalidate(opts);
-  };
-
-  /** @deprecated Renamed to {@link invalidate}. Will be removed in 0.14.0. */
-  refresh = (): void => {
-    this.invalidate();
   };
 
   /**
@@ -633,7 +620,6 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
   private readonly _methods = {
     retry: this.retry,
     invalidate: this.invalidate,
-    refresh: this.refresh,
   };
 
   /** Row 1 — the clutch observes nothing. */

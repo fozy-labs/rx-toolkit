@@ -111,7 +111,7 @@ interface QueryParts {
 const noop = () => {};
 
 /** Row 1 before the first truthy key: there is no clutch yet, so the methods do nothing. */
-const IDLE: AnyState = Object.freeze({ ...IDLE_ENTRY_STATE, retry: noop, invalidate: noop, refresh: noop });
+const IDLE: AnyState = Object.freeze({ ...IDLE_ENTRY_STATE, retry: noop, invalidate: noop });
 
 const keyOf = (target: Target | null) => (target ? target.keyed.key : null);
 

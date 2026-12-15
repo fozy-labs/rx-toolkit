@@ -916,29 +916,3 @@ describe("useInfiniteResource — per-page dispatch", () => {
         expect(state.hasData).toBe(true);
     });
 });
-
-// ==================== Deprecated aliases ====================
-
-describe("useInfiniteResource — deprecated aliases", () => {
-    it("refresh() forwards to invalidate()", async () => {
-        let currentVersion = "v1";
-        const { projection, queryFn } = createProjectionSetup({ version: () => currentVersion });
-
-        const c = setup(projection.useInfiniteResource, [1, 2]);
-        await settle();
-        act(() => c.state.fetchNext([3]));
-        await settle();
-
-        currentVersion = "v2";
-        act(() => c.state.refresh());
-        await settle();
-
-        expect(c.state.data?.map((user) => user.name)).toEqual(["user-1-v2", "user-2-v2", "user-3-v2"]);
-        expect(queryFn.mock.calls.map((call) => call[0])).toEqual([
-            { userIds: [1, 2] },
-            { userIds: [3] },
-            { userIds: [1, 2] },
-            { userIds: [3] },
-        ]);
-    });
-});
