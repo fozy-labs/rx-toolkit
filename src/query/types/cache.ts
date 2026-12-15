@@ -13,6 +13,16 @@ export interface ICacheEntryOptions<TState> {
   beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TState>;
 }
 
+export interface TWaitForOptions {
+  /**
+   * Hold the entry while waiting, as a subscriber does: it turns active — a
+   * stale entry revalidates — and is not evicted until the wait settles.
+   * By default the wait only observes: it neither activates the entry nor
+   * delays its eviction.
+   */
+  hold?: boolean;
+}
+
 // ==================== QueryCacheEntry Options & Interface ====================
 
 export interface IQueryCacheEntryOptions<TArgs, TData>
@@ -37,7 +47,16 @@ export interface IQueryCacheEntry<TArgs, TData> {
   readonly value$: ReadonlySignal<TQueryEntryState<TArgs, TData>>;
 
   peek(): TQueryEntryState<TArgs, TData>;
-  waitFor(predicate: (state: TQueryEntryState<TArgs, TData>) => boolean): Promise<TQueryEntryState<TArgs, TData>>;
+  /**
+   * Resolve with the first state — the current one included — that matches
+   * `predicate`. Rejects with `CacheEntryRemovedError` once the entry is
+   * removed, or with what the predicate throws. A pending wait is shared per
+   * predicate and mode.
+   */
+  waitFor(
+    predicate: (state: TQueryEntryState<TArgs, TData>) => boolean,
+    options?: TWaitForOptions,
+  ): Promise<TQueryEntryState<TArgs, TData>>;
   set(state: TQueryEntryState<TArgs, TData>, actionName?: string): void;
   invalidate(opts?: TInvalidateOptions, actionName?: string): void;
 

@@ -6,7 +6,7 @@ import { StateNode } from "@/signals/signals/State";
 import { Awaiter } from "./Awaiter";
 import { Retainer } from "./Retainer";
 
-import type { ICacheEntryOptions } from "@/query/types";
+import type { ICacheEntryOptions, TWaitForOptions } from "@/query/types";
 
 export class HeldComputed<T> extends ComputedNode<T> {
   private _release: (() => void) | null = null;
@@ -114,8 +114,8 @@ export class CacheEntry<TState> {
     return this.state$.peek();
   }
 
-  waitFor(predicate: (state: TState) => boolean): Promise<TState> {
-    return this._awaiter.waitFor(this, predicate);
+  waitFor(predicate: (state: TState) => boolean, options?: TWaitForOptions): Promise<TState> {
+    return this._awaiter.waitFor(this, predicate, options);
   }
 
   set(state: TState, actionName?: string): void {

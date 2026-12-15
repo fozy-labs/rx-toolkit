@@ -4,12 +4,16 @@ import { untracked } from "@/signals/base/untracked";
 import { CacheEntryRemovedError } from "../errors";
 
 import type { CacheEntry } from "./CacheEntry";
+import type { TWaitForOptions } from "@/query/types";
 import type { SignalLifecycleHook } from "@/signals/types";
 
 type TPredicate<T> = (state: T) => boolean;
+type TWaiters<T> = Map<TPredicate<T>, PromiseResolver<T>>;
 
 export class Awaiter<T> {
-  private _waiters?: Map<TPredicate<T>, PromiseResolver<T>>;
+  /** Pending waits per mode: a held and a plain wait on one predicate are distinct. */
+  private _plain?: TWaiters<T>;
+  private _held?: TWaiters<T>;
   private _disposed = false;
 
   getHook(): SignalLifecycleHook<T> {
@@ -21,9 +25,10 @@ export class Awaiter<T> {
     };
   }
 
-  waitFor(entry: CacheEntry<T>, predicate: TPredicate<T>): Promise<T> {
+  waitFor(entry: CacheEntry<T>, predicate: TPredicate<T>, options?: TWaitForOptions): Promise<T> {
     if (this._disposed || entry.isCompleted) return Promise.reject(new CacheEntryRemovedError("waitFor settled"));
-    const existing = this._waiters?.get(predicate);
+    const isHeld = options?.hold === true;
+    const existing = (isHeld ? this._held : this._plain)?.get(predicate);
     if (existing) return existing.promise;
 
     try {
@@ -33,42 +38,50 @@ export class Awaiter<T> {
       return Promise.reject(error);
     }
 
-    // Activation can synchronously publish a matching state.
     const resolver = new PromiseResolver<T>();
-    this._waiters ??= new Map();
-    this._waiters.set(predicate, resolver);
+    const waiters = isHeld ? (this._held ??= new Map()) : (this._plain ??= new Map());
+    waiters.set(predicate, resolver);
+    if (!isHeld) return resolver.promise;
+
+    // Registered before the hold: activation can synchronously publish a matching state.
     try {
       const release = entry.holdManually();
       void resolver.promise.then(release, release);
     } catch (error) {
-      this._waiters.delete(predicate);
+      waiters.delete(predicate);
       resolver.reject(error);
     }
     return resolver.promise;
   }
 
   private _onChange(state: T): void {
-    const waiters = this._waiters;
-    if (!waiters?.size) return;
+    if (!this._plain?.size && !this._held?.size) return;
     untracked(() => {
-      for (const [predicate, resolver] of waiters) {
-        try {
-          if (!predicate(state)) continue;
-          resolver.resolve(state);
-        } catch (error) {
-          resolver.reject(error);
-        }
-        waiters.delete(predicate);
-      }
+      if (this._plain) settle(this._plain, state);
+      if (this._held) settle(this._held, state);
     });
   }
 
   private _onDispose(): void {
     this._disposed = true;
-    if (!this._waiters) return;
-    for (const resolver of this._waiters.values()) {
-      resolver.reject(new CacheEntryRemovedError("waitFor settled"));
+    for (const waiters of [this._plain, this._held]) {
+      if (!waiters) continue;
+      for (const resolver of waiters.values()) {
+        resolver.reject(new CacheEntryRemovedError("waitFor settled"));
+      }
+      waiters.clear();
     }
-    this._waiters.clear();
+  }
+}
+
+function settle<T>(waiters: TWaiters<T>, state: T): void {
+  for (const [predicate, resolver] of waiters) {
+    try {
+      if (!predicate(state)) continue;
+      resolver.resolve(state);
+    } catch (error) {
+      resolver.reject(error);
+    }
+    waiters.delete(predicate);
   }
 }
