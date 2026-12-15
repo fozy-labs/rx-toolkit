@@ -44,7 +44,7 @@ export class QueryCacheEntry<TArgs, TData>
         inFlightMeta: null,
       } : {
         payload: {
-          ...pendingEntryPayload<TArgs, TData>(initial ? initial.args : options.keyedArgs.value),
+          ...pendingEntryPayload(initial ? initial.args : options.keyedArgs.value),
           isStale: initial?.isStale ?? false,
         },
         inFlightMeta: null,
@@ -224,18 +224,29 @@ export class QueryCacheEntry<TArgs, TData>
    * The query phase of a run: call the queryFn and settle the run from its result.
    */
   private _runQuery(
-    machine: MachinePending<TArgs, TData> | MachineInvalidating<TArgs, TData>,
+    runningMachine: MachinePending<TArgs, TData> | MachineInvalidating<TArgs, TData>,
     actionName?: string,
   ): void {
     const controller = new AbortController();
 
-    const result = untracked(() => this._queryFn(this.keyedArgs, controller.signal));
-
-    machine
-      .start(controller, result)
+    runningMachine
+      .start({ inFlightType: "req", abortController: controller })
       .commit(actionName);
+    if (controller.signal.aborted) return;
+
+    let result: Promise<TData> | Observable<TData>;
+    try {
+      result = untracked(() => this._queryFn(this.keyedArgs, controller.signal));
+    } catch (error) {
+      result = Promise.reject(error);
+    }
 
     if (isObservable(result)) {
+      // The query may have synchronously patched, invalidated or replaced this run.
+      const machine = this.getMachine();
+      if (controller.signal.aborted || machine.state.inFlightMeta?.abortController !== controller) return;
+      if (machine.status !== "pending" && machine.status !== "invalidating") return;
+      machine.start({ inFlightType: "stream", abortController: controller }).commit("[rxt] Stream opened");
       if (!controller.signal.aborted) untracked(() => this._subscribeStream(result, controller));
       return;
     }

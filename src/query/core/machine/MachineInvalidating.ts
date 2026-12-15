@@ -1,11 +1,9 @@
-import { inFlightMeta } from "./machine-helpers";
 import { MachineInvalidateError } from "./MachineInvalidateError";
 import { MachineSuccess } from "./MachineSuccess";
 import { MachineWithData } from "./MachineWithData";
 
 import type { TDataState } from "./machine-helpers";
-import type { TQueryEntryInvalidatingState } from "@/query/types";
-import type { Observable } from "rxjs";
+import type { TInFlightMeta, TQueryEntryInvalidatingState } from "@/query/types";
 
 export class MachineInvalidating<TArgs, TData>
   extends MachineWithData<TArgs, TData, TQueryEntryInvalidatingState<TArgs, TData>> {
@@ -19,8 +17,8 @@ export class MachineInvalidating<TArgs, TData>
     return new MachineInvalidating(state, this.publish, true) as this;
   }
 
-  start(controller: AbortController, result: Promise<TData> | Observable<TData>): this {
-    return this.withState({ ...this.state, inFlightMeta: inFlightMeta(controller, result) });
+  start(inFlightMeta: TInFlightMeta): this {
+    return this.withState({ ...this.state, inFlightMeta });
   }
 
   rebase(data: TData): MachineSuccess<TArgs, TData> | MachineInvalidating<TArgs, TData> {

@@ -1,6 +1,5 @@
 import type { KEYED_BRAND, SKIP } from "../constants";
 import type { Patch } from "immer";
-import type { Observable } from "rxjs";
 
 // ==================== Keyed Arguments ====================
 
@@ -21,24 +20,24 @@ export type TArgsOrVoidOrSkip<TArgs> = TArgs extends void ? void | typeof SKIP :
  */
 export type TQueryEntryStatus = "pending" | "success" | "error" | "invalidating" | "invalidate-error";
 
-export type TInFlightMetaReq<TData> = {
+export type TInFlightMetaReq = {
   inFlightType: "req";
-  inFlight: Promise<TData>;
   abortController: AbortController;
 };
 
-export type TInFlightMetaStream<TData> = {
+export type TInFlightMetaStream = {
   inFlightType: "stream";
-  inFlight: Observable<TData>;
   abortController: AbortController;
 };
+
+export type TInFlightMeta = TInFlightMetaReq | TInFlightMetaStream;
 
 // In the in-flight states (`pending`, `invalidating`) `error` is the failure the
 // run retries: a load started by `retry()` carries it until the run settles,
 // while a first load or a plain `invalidate()` has `error: null`. There is no
 // separate retry flag — a retry in flight *is* `error !== null`.
 
-export interface TQueryEntryPendingState<TArgs, TData> {
+export interface TQueryEntryPendingState<TArgs> {
   payload: {
     status: "pending";
     args: TArgs;
@@ -48,7 +47,7 @@ export interface TQueryEntryPendingState<TArgs, TData> {
     isStale: boolean;
   };
   /** QueryEntry can initialize in pending without inFlightMeta */
-  inFlightMeta: TInFlightMetaReq<TData> | TInFlightMetaStream<TData> | null;
+  inFlightMeta: TInFlightMeta | null;
 }
 
 export interface TQueryEntrySuccessState<TArgs, TData> {
@@ -61,7 +60,7 @@ export interface TQueryEntrySuccessState<TArgs, TData> {
     patchState: TPatchState<TData> | null;
     isStale: boolean;
   };
-  inFlightMeta: TInFlightMetaStream<TData> | null;
+  inFlightMeta: TInFlightMetaStream | null;
 }
 
 export interface TQueryEntryErrorState<TArgs> {
@@ -86,7 +85,7 @@ export interface TQueryEntryInvalidatingState<TArgs, TData> {
     patchState: TPatchState<TData> | null;
     isStale: boolean;
   };
-  inFlightMeta: TInFlightMetaReq<TData> | TInFlightMetaStream<TData> | null;
+  inFlightMeta: TInFlightMeta | null;
 }
 
 export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
@@ -108,7 +107,7 @@ export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
  * `IQueryCacheEntry.state$`.
  */
 export type TQueryEntryState<TArgs, TData>
-  = | TQueryEntryPendingState<TArgs, TData>
+  = | TQueryEntryPendingState<TArgs>
     | TQueryEntrySuccessState<TArgs, TData>
     | TQueryEntryErrorState<TArgs>
     | TQueryEntryInvalidatingState<TArgs, TData>

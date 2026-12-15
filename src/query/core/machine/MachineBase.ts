@@ -1,9 +1,9 @@
-import type { TQueryEntryState } from "@/query/types";
+import type { TInFlightMeta, TQueryEntryState } from "@/query/types";
 
 export type TCommit<TArgs, TData> = (machine: MachineBase<TArgs, TData>, actionName?: string) => void;
 
-export type TRunning<TData> = {
-  readonly state: { inFlightMeta: NonNullable<TQueryEntryState<unknown, TData>["inFlightMeta"]> };
+export type TRunning = {
+  readonly state: { inFlightMeta: TInFlightMeta };
 };
 
 export abstract class MachineBase<
@@ -28,13 +28,13 @@ export abstract class MachineBase<
     return this.withState({ ...this.state, payload: { ...this.state.payload, isStale: false } });
   }
 
-  abort(this: TRunning<TData>): this;
+  abort(this: TRunning): this;
   abort(): this {
     this.state.inFlightMeta?.abortController.abort();
     return this.withState({ ...this.state, inFlightMeta: null });
   }
 
-  closeStream(this: TRunning<TData>): this;
+  closeStream(this: TRunning): this;
   closeStream(): this {
     const { payload } = this.state;
     const isStale = payload.isStale || payload.status === "pending" || payload.status === "invalidating";

@@ -1,20 +1,11 @@
-import { isObservable } from "rxjs";
-
 import { processAllSettledPatches, processPatchState, replayPatchEntries } from "../patcher";
 
 import type { TPatchResult } from "../patcher";
 import type { TErrorSlot, TPatchEntry, TPatchState, TQueryEntryInvalidateErrorState, TQueryEntryInvalidatingState, TQueryEntryPendingState, TQueryEntryState, TQueryEntrySuccessState } from "@/query/types";
-import type { Observable } from "rxjs";
-
-export function inFlightMeta<TData>(abortController: AbortController, inFlight: Promise<TData> | Observable<TData>) {
-  return isObservable(inFlight)
-    ? { inFlightType: "stream" as const, inFlight, abortController }
-    : { inFlightType: "req" as const, inFlight, abortController };
-}
 
 // ==================== Initial states ====================
 
-export function pendingEntryPayload<TArgs, TData>(args: TArgs): TQueryEntryPendingState<TArgs, TData>["payload"] {
+export function pendingEntryPayload<TArgs>(args: TArgs): TQueryEntryPendingState<TArgs>["payload"] {
   return {
     status: "pending",
     args,

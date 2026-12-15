@@ -1,22 +1,21 @@
-import { BehaviorSubject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { MAX_TIMEOUT_DELAY } from "@/common/utils";
 
 import { Retainer, type TRetainerOptions } from "./Retainer";
 
 // ==================== Helpers ====================
 
 function createRetainer(overrides: Partial<TRetainerOptions> = {}) {
-    const source = new BehaviorSubject<number>(0);
     const opts = {
-        retentionTime: vi.fn((): number | null => 1000),
+        retentionTime: vi.fn(() => 1000),
         key: "test:1",
         onActive: vi.fn(),
         onMelting: vi.fn(),
         onExpire: vi.fn(),
         ...overrides,
     };
-    const retainer = new Retainer<number>(source, opts);
-    return { source, retainer, opts };
+    return { retainer: new Retainer(opts), opts };
 }
 
 // ==================== Tests ====================
@@ -145,14 +144,24 @@ describe("Retainer", () => {
         expect(opts.retentionTime).toHaveBeenCalledTimes(2);
     });
 
-    it("a null delay arms no timer", () => {
-        const { retainer, opts } = createRetainer({ retentionTime: () => null });
+    it.each([false, MAX_TIMEOUT_DELAY + 1, Infinity] as const)("a delay of %s arms no timer", (delay) => {
+        const { retainer, opts } = createRetainer({ retentionTime: () => delay });
 
         retainer.hold()();
         expect(retainer.isMelting).toBe(true);
 
-        vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+        expect(vi.getTimerCount()).toBe(0);
         expect(opts.onExpire).not.toHaveBeenCalled();
+    });
+
+    it.each([-1, 0, NaN])("a delay of %s expires on the next timer tick", (delay) => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { retainer, opts } = createRetainer({ retentionTime: () => delay });
+        retainer.hold()();
+        expect(opts.onExpire).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledTimes(Number.isNaN(delay) ? 1 : 0);
+        vi.advanceTimersByTime(0);
+        expect(opts.onExpire).toHaveBeenCalledOnce();
     });
 
     it("a throwing policy is logged with the key and read as an immediate eviction", () => {
@@ -174,80 +183,6 @@ describe("Retainer", () => {
         expect(opts.onExpire).toHaveBeenCalledTimes(1);
     });
 
-    // ==================== obs ====================
-
-    it("subscribing to obs is a hold for the life of the subscription", () => {
-        const { retainer, opts } = createRetainer();
-
-        const subscription = retainer.obs.subscribe();
-        expect(retainer.isMelting).toBe(false);
-        expect(opts.onActive).toHaveBeenCalledTimes(1);
-
-        subscription.unsubscribe();
-        expect(retainer.isMelting).toBe(true);
-        expect(opts.onMelting).toHaveBeenCalledTimes(1);
-    });
-
-    it("obs relays the source, replaying its current value", () => {
-        const { source, retainer } = createRetainer();
-        const seen: number[] = [];
-
-        const subscription = retainer.obs.subscribe((value) => seen.push(value));
-        source.next(1);
-        subscription.unsubscribe();
-        source.next(2);
-
-        expect(seen).toEqual([0, 1]);
-    });
-
-    it("onActive runs before the subscriber attaches: a value set there is its first value", () => {
-        const source = new BehaviorSubject<number>(0);
-        const retainer = new Retainer<number>(source, {
-            retentionTime: () => null,
-            key: "test:1",
-            onActive: () => source.next(1),
-            onMelting: () => {},
-            onExpire: () => {},
-        });
-        const seen: number[] = [];
-
-        retainer.obs.subscribe((value) => seen.push(value));
-
-        expect(seen).toEqual([1]);
-    });
-
-    it("onMelting runs after the subscriber detached: a value set there is not delivered to it", () => {
-        const source = new BehaviorSubject<number>(0);
-        const retainer = new Retainer<number>(source, {
-            retentionTime: () => null,
-            key: "test:1",
-            onActive: () => {},
-            onMelting: () => source.next(1),
-            onExpire: () => {},
-        });
-        const seen: number[] = [];
-
-        retainer.obs.subscribe((value) => seen.push(value)).unsubscribe();
-
-        expect(seen).toEqual([0]);
-        expect(source.getValue()).toBe(1);
-    });
-
-    it("subscribers and explicit holds share one count", () => {
-        const { retainer, opts } = createRetainer();
-
-        const subscription = retainer.obs.subscribe();
-        const release = retainer.hold();
-        expect(opts.onActive).toHaveBeenCalledTimes(1);
-
-        subscription.unsubscribe();
-        expect(retainer.isMelting).toBe(false);
-
-        release();
-        expect(retainer.isMelting).toBe(true);
-        expect(opts.onMelting).toHaveBeenCalledTimes(1);
-    });
-
     // ==================== onActive throwing ====================
 
     it("a throwing onActive hands the hold back and rethrows", () => {
@@ -263,12 +198,12 @@ describe("Retainer", () => {
         expect(opts.onMelting).toHaveBeenCalledTimes(1);
     });
 
-    // ==================== keepFor ====================
+    // ==================== holdTime ====================
 
-    it("keepFor() puts off an eviction due within it to its end", () => {
+    it("holdTime() puts off an eviction due within it to its end", () => {
         const { retainer, opts } = createRetainer({ retentionTime: () => 0 });
 
-        retainer.keepFor(100);
+        retainer.holdTime(100);
         retainer.hold()();
         expect(retainer.isMelting).toBe(true);
         expect(opts.onMelting).toHaveBeenCalledTimes(1);
@@ -279,11 +214,12 @@ describe("Retainer", () => {
         expect(opts.onExpire).toHaveBeenCalledTimes(1);
     });
 
-    it("keepFor() reaches a retention timer already armed", () => {
+    it("holdTime() extends an armed timer and a shorter call cannot shorten it", () => {
         const { retainer, opts } = createRetainer({ retentionTime: () => 10 });
 
         retainer.hold()();
-        retainer.keepFor(100);
+        retainer.holdTime(100);
+        retainer.holdTime(50);
 
         vi.advanceTimersByTime(99);
         expect(opts.onExpire).not.toHaveBeenCalled();
@@ -291,11 +227,10 @@ describe("Retainer", () => {
         expect(opts.onExpire).toHaveBeenCalledTimes(1);
     });
 
-    it("keepFor() does not shorten a longer retention, nor a longer keepFor()", () => {
+    it("holdTime() does not shorten a longer retention", () => {
         const { retainer, opts } = createRetainer({ retentionTime: () => 1000 });
 
-        retainer.keepFor(500);
-        retainer.keepFor(100);
+        retainer.holdTime(500);
         retainer.hold()();
 
         vi.advanceTimersByTime(999);
@@ -304,10 +239,10 @@ describe("Retainer", () => {
         expect(opts.onExpire).toHaveBeenCalledTimes(1);
     });
 
-    it("keepFor() neither holds nor arms: a never-held entry still never expires", () => {
+    it("holdTime() neither holds nor arms: a never-held entry still never expires", () => {
         const { retainer, opts } = createRetainer({ retentionTime: () => 0 });
 
-        retainer.keepFor(100);
+        retainer.holdTime(100);
         expect(retainer.isMelting).toBe(true);
         expect(opts.onActive).not.toHaveBeenCalled();
         expect(vi.getTimerCount()).toBe(0);
@@ -349,17 +284,5 @@ describe("Retainer", () => {
 
         release();
         expect(opts.onMelting).not.toHaveBeenCalled();
-    });
-
-    it("a subscription after dispose() does not hold but still relays the source", () => {
-        const { source, retainer, opts } = createRetainer();
-        retainer.dispose();
-        source.complete();
-
-        let isCompleted = false;
-        retainer.obs.subscribe({ complete: () => (isCompleted = true) });
-
-        expect(isCompleted).toBe(true);
-        expect(opts.onActive).not.toHaveBeenCalled();
     });
 });

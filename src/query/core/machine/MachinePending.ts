@@ -1,20 +1,18 @@
-import { inFlightMeta } from "./machine-helpers";
 import { MachineBase } from "./MachineBase";
 import { MachineError } from "./MachineError";
 import { MachineSuccess } from "./MachineSuccess";
 
-import type { TQueryEntryPendingState } from "@/query/types";
-import type { Observable } from "rxjs";
+import type { TInFlightMeta, TQueryEntryPendingState } from "@/query/types";
 
-export class MachinePending<TArgs, TData> extends MachineBase<TArgs, TData, TQueryEntryPendingState<TArgs, TData>> {
+export class MachinePending<TArgs, TData> extends MachineBase<TArgs, TData, TQueryEntryPendingState<TArgs>> {
   readonly status = "pending" as const;
 
-  protected withState(state: TQueryEntryPendingState<TArgs, TData>): this {
+  protected withState(state: TQueryEntryPendingState<TArgs>): this {
     return new MachinePending(state, this.publish) as this;
   }
 
-  start(controller: AbortController, result: Promise<TData> | Observable<TData>): this {
-    return this.withState({ ...this.state, inFlightMeta: inFlightMeta(controller, result) });
+  start(inFlightMeta: TInFlightMeta): this {
+    return this.withState({ ...this.state, inFlightMeta });
   }
 
   /** pending → success */

@@ -458,10 +458,10 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
     // with `Resource.getState`; the clutch only adds its methods. Rows that
     // show what the entry does not have — a placeholder, or the previous
     // args' data — are built here, in display priority.
-    switch (entryState.status) {
+    switch (entryState.payload.status) {
       // Rows 2 / 3 / 4, or 10 / 14 / 11 when the run retries a failure.
       case "pending": {
-        return this._createLoadingState(keyed, entryState);
+        return this._createLoadingState(keyed, entryState.payload);
       }
 
       case "success": {
@@ -478,7 +478,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
         // Rows 13 / 8 / 7 — the entry holds nothing, so whatever the clutch
         // can still show stays on screen. An entry `error` always carries
         // its failure; the cast is sound per the mapError contract.
-        const errorSlot = { hasError: true, error: entryState.error as TError } as const;
+        const errorSlot = { hasError: true, error: entryState.payload.error as TError } as const;
         const placeholder = this._placeholderFor(keyed);
 
         if (placeholder) {
@@ -580,7 +580,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
    */
   private _createLoadingState(
     keyed: TKeyed<TArgs>,
-    entryState: TQueryEntryPendingState<TArgs> | null,
+    entryState: TQueryEntryPendingState<TArgs>["payload"] | null,
   ): TResourceClutchState<TArgs, TData, TError> {
     const error = entryState?.error ?? null;
     const placeholder = this._placeholderFor(keyed);

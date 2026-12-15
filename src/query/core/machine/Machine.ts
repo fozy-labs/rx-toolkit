@@ -34,14 +34,17 @@ export type TMachine<TArgs, TData>
 export const Machine = {
   hasData<TArgs, TData>(
     machine: TMachine<TArgs, TData>,
-  ): machine is MachineSuccess<TArgs, TData> | MachineInvalidating<TArgs, TData> | MachineInvalidateError<TArgs, TData> {
+  ): machine is
+  | MachineSuccess<TArgs, TData>
+  | MachineInvalidating<TArgs, TData>
+  | MachineInvalidateError<TArgs, TData> {
     return isDataState(machine.state);
   },
 
   isRunning<TArgs, TData>(
     machine: TMachine<TArgs, TData>,
   ): machine is (MachinePending<TArgs, TData> | MachineInvalidating<TArgs, TData> | MachineSuccess<TArgs, TData>)
-  & TRunning<TData> {
+  & TRunning {
     return machine.state.inFlightMeta !== null;
   },
 
@@ -52,7 +55,7 @@ export const Machine = {
     // TypeScript narrows the nested payload, not the enclosing record.
     switch (state.payload.status) {
       case "pending":
-        return new MachinePending(state as TQueryEntryPendingState<TArgs, TData>, commit);
+        return new MachinePending(state as TQueryEntryPendingState<TArgs>, commit);
       case "success":
         return new MachineSuccess(state as TQueryEntrySuccessState<TArgs, TData>, commit);
       case "error":

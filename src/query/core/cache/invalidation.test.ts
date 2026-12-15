@@ -76,14 +76,59 @@ describe("QueryCacheEntry invalidation", () => {
     const seen: unknown[] = [];
     const subscription = entry.obs.subscribe(({ payload, inFlightMeta }) => {
       if (payload.status !== "invalidating") return;
-      seen.push(inFlightMeta?.inFlight);
+      seen.push(inFlightMeta?.abortController.signal);
       if (seen.length === 1) entry.invalidate({ inFlight: "join" });
     });
     entry.invalidate();
     expect(query).toHaveBeenCalledTimes(2);
-    expect(seen).toEqual([query.mock.results[1].value]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(query.mock.calls[1][1]);
     await Promise.resolve();
     subscription.unsubscribe();
+  });
+
+  it.each(["req", "stream"])("preserves synchronous patches made while starting a %s", async (kind) => {
+    const stream = new Subject<{ count: number }>();
+    let activeSignal: AbortSignal | undefined;
+    const entry = new QueryCacheEntry<number, { count: number }>({
+      keyedArgs: toKeyed(1),
+      initialState: { status: "success", args: 1, data: { count: 1 }, isStale: false },
+      retentionTime: false,
+      queryFn: () => {
+        activeSignal = entry.peek().inFlightMeta?.abortController.signal;
+        entry.createPatch((draft) => { draft.count++; });
+        return kind === "stream" ? stream : Promise.resolve({ count: 5 });
+      },
+    });
+    const release = entry.holdManually();
+    entry.invalidate();
+    const { payload, inFlightMeta } = entry.peek();
+    expect(activeSignal).toBe(inFlightMeta?.abortController.signal);
+    expect(inFlightMeta).toEqual({ inFlightType: kind, abortController: expect.any(AbortController) });
+    expect(payload.data).toEqual({ count: 2 });
+    stream.next({ count: 5 });
+    stream.complete();
+    await Promise.resolve();
+    expect(entry.peek().payload.data).toEqual({ count: 6 });
+    release();
+  });
+
+  it("clears the published run when the query throws synchronously", async () => {
+    const error = new Error("failed");
+    const entry = createEntry(() => { throw error; });
+    await Promise.resolve();
+    expect(entry.peek()).toMatchObject({ inFlightMeta: null, payload: { status: "error", error } });
+  });
+
+  it("skips a query cancelled by a subscriber during start", async () => {
+    const query = vi.fn().mockResolvedValue(1);
+    const entry = createEntry(query);
+    await Promise.resolve();
+    entry.obs.subscribe(({ payload }) => {
+      if (payload.status === "invalidating") entry.complete();
+    });
+    entry.invalidate();
+    expect(query).toHaveBeenCalledOnce();
   });
 
   it("rebases a pending patch and keeps it through a failed refresh", async () => {
@@ -112,7 +157,7 @@ describe("QueryCacheEntry invalidation", () => {
     const query = vi.fn(() => request);
     const entry = createEntry(query);
     const meta = entry.peek().inFlightMeta;
-    expect(meta?.inFlight).toBe(request);
+    expect(meta).toEqual({ inFlightType: "req", abortController: expect.any(AbortController) });
     entry.invalidate({ inFlight: "trail" });
     expect(entry.peek().payload.isStale).toBe(true);
     entry.invalidate({ inFlight: "cancel" });
@@ -147,15 +192,18 @@ describe("QueryCacheEntry invalidation", () => {
     const next = new Subject<number>();
     const query = vi.fn().mockReturnValueOnce(stream).mockReturnValue(next);
     const entry = createEntry(query);
+    const first = entry.peek().inFlightMeta;
+    expect(first).toEqual({ inFlightType: "stream", abortController: expect.any(AbortController) });
     const release = entry.holdManually();
     stream.next(1);
     entry.invalidate({ inFlight: "trail" });
     stream.next(2);
-    expect(entry.peek().inFlightMeta?.inFlight).toBe(stream);
+    expect(entry.peek().inFlightMeta).toBe(first);
     expect(entry.peek().payload).toMatchObject({ status: "success", data: 2, isStale: true });
     expect(query).toHaveBeenCalledTimes(1);
     stream.complete();
-    expect(entry.peek().inFlightMeta?.inFlight).toBe(next);
+    expect(entry.peek().inFlightMeta?.abortController.signal).toBe(query.mock.calls[1][1]);
+    expect(entry.peek().inFlightMeta?.inFlightType).toBe("stream");
     expect(entry.peek().payload).toMatchObject({ status: "invalidating", data: 2, isStale: false });
     next.next(3);
     next.complete();
