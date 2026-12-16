@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import type { DevtoolsLike } from "@/common/devtools";
 import { SharedOptions } from "@/common/options/SharedOptions";
-import { QueryCacheEntry } from "@/query/core/cache";
+import { type IQueryCacheEntryOptions, QueryCacheEntry } from "@/query/core/cache";
 import Resource from "@/query/core/resource/Resource";
 import { stableStringify } from "@/query/lib/stableStringify";
 import { toKeyed } from "@/query/lib/toKeyed";
-import type { IQueryCacheEntryOptions, IResourceConfig } from "@/query/types";
+import type { IResourceConfig } from "@/query/types";
 
 // ==================== Helpers ====================
 

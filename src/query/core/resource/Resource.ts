@@ -9,15 +9,14 @@ import { QueryCacheEntry } from "../cache/QueryCacheEntry";
 
 import { buildEntryState, IDLE_ENTRY_STATE } from "./entry-state";
 
+import type { IQueryCacheEntryOptions } from "../cache/QueryCacheEntry";
 import type {
-  IQueryCacheEntryOptions,
   IResource,
   IResourceClutch,
   IResourceConfig,
   TArgsOrKeyed,
   TArgsOrVoid,
   TBoundResource,
-  TCacheEntryAddedContext,
   TInFlightPolicy,
   TInvalidateOptions,
   TKeyed,
@@ -105,7 +104,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     }
 
     if (doInitiate) {
-      return this._getOrCreate(keyed);
+      return this._createEntry(keyed);
     }
     return null;
   }
@@ -138,7 +137,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
         }
 
         if (doInitiate) {
-          return this._getOrCreate(keyed);
+          return this._createEntry(keyed);
         }
 
         return null;
@@ -202,28 +201,42 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   /**
    * Fetch fresh data for the given arguments and resolve with it.
    */
-  fetch(args: TArgsOrKeyed<TArgs>, options?: TResourceFetchOptions): Promise<TData> {
-    if (options?.signal?.aborted) {
-      return Promise.reject(abortReason(options.signal));
+  async fetch(args: TArgsOrKeyed<TArgs>, options?: TResourceFetchOptions): Promise<TData> {
+    const { signal, inFlight = "cancel" } = options ?? {};
+    if (signal?.aborted) throw abortReason(signal);
+
+    const keyed = this.toKeyed(args);
+    const existing = this._cache.get(keyed.key);
+    // Start a cold query on the wait's first hold so even a synchronous
+    // stream cannot emit before we are listening.
+    const entry = existing ?? this._buildEntry(keyed, { status: "pending", args: keyed.value, isStale: true });
+    const before = entry.peek();
+    const join = before.inFlight && inFlight === "join";
+
+    if (join && before.payload.status === "success") {
+      entry.nudge();
+      return before.payload.data;
     }
 
-    // See ensure: a throwing serializeArgs must reject, not throw.
-    let keyed: TKeyed<TArgs>;
-    try {
-      keyed = this.toKeyed(args);
-    } catch (error) {
-      return Promise.reject(error);
-    }
-    const existing = this._cache.get(keyed.key);
+    // Only the caller requesting a trailing run skips the current outcome.
+    const accepts = before.inFlight && inFlight === "trail" ? Predicate.isRevalidated : Predicate.isSettled;
+    const result = entry.waitFor(
+      accepts(before) ? (state) => state !== before && accepts(state) : accepts,
+      { hold: true, signal },
+    );
 
     if (!existing) {
-      return this._getOrCreate(keyed).whenFetched(options?.signal);
+      // Register only after the wait: a cache observer can also take the first hold.
+      this._registerEntry(entry);
+    } else if (!join && entry.peek() === before) {
+      // Taking the hold may have already started a marked entry's refresh.
+      if (before.payload.status === "error") entry.retry();
+      else entry.invalidate({ inFlight });
     }
 
-    // The in-flight policy is the call's own — `cancel` unless it says
-    // otherwise — never the resource's `invalidateInFlight`: a fetch asks
-    // for a fresh result. See `QueryCacheEntry._fetch`.
-    return existing._fetch(options?.inFlight ?? "cancel", options?.signal);
+    const { payload } = await result;
+    if (payload.status !== "success") throw payload.error;
+    return payload.data;
   }
 
   /**
@@ -285,10 +298,18 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     );
   };
 
-  /** Get the existing cache entry or create a new one. */
-  private _getOrCreate(args: TArgsOrKeyed<TArgs>): QueryCacheEntry<TArgs, TData> {
-    const keyed = this.toKeyed(args);
-    return this._cache.get(keyed.key) ?? this._createEntry(keyed);
+  private _createEntry(
+    keyed: TKeyed<TArgs>,
+    initialState?: IQueryCacheEntryOptions<TArgs, TData>["initialState"],
+  ): QueryCacheEntry<TArgs, TData> {
+    const entry = this._buildEntry(keyed, initialState);
+    this._registerEntry(entry);
+    return entry;
+  }
+
+  private _registerEntry(entry: QueryCacheEntry<TArgs, TData>): void {
+    this._cache.set(entry.keyedArgs.key, entry);
+    this._fireOnCacheEntryAdded(entry);
   }
 
   /**
@@ -302,7 +323,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     return (state) => configured(keyed.value, buildEntryState<TArgs, TData, unknown>(keyed.value, state));
   }
 
-  private _createEntry(
+  private _buildEntry(
     keyed: TKeyed<TArgs>,
     initialState?: IQueryCacheEntryOptions<TArgs, TData>["initialState"],
   ): QueryCacheEntry<TArgs, TData> {
@@ -340,19 +361,9 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
         beforeDevtoolsPush: this._beforeDevtoolsPush,
         onStreamPatch: this._allowStreamPatches ? undefined : this._warnStreamPatch,
         onQueryStarted: this._onQueryStarted,
+        onComplete: () => this._cache.delete(keyed.key),
       },
     );
-
-    // Register in cache
-    this._cache.set(keyed.key, entry);
-
-    // Cleanup: remove entry from cache when it completes (retention expired)
-    entry.$completed.finally(() => {
-      this._cache.delete(keyed.key);
-    });
-
-    // Fire onCacheEntryAdded lifecycle hook
-    this._fireOnCacheEntryAdded(entry, keyed);
 
     return entry;
   }
@@ -376,30 +387,19 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     this._createEntry(keyed, initialState);
   }
 
-  private _fireOnCacheEntryAdded(entry: QueryCacheEntry<TArgs, TData>, keyed: TKeyed<TArgs>): void {
+  private _fireOnCacheEntryAdded(entry: QueryCacheEntry<TArgs, TData>): void {
     const onCacheEntryAdded = this._onCacheEntryAdded;
     if (!onCacheEntryAdded) return;
 
-    const $cacheDataLoaded = entry
-      .waitFor(Predicate.isSuccess)
-      .then(({ payload }) => payload.data!);
-
+    const $cacheDataLoaded = entry.waitFor(Predicate.isSuccess).then(({ payload }) => payload.data!);
     void $cacheDataLoaded.catch(() => {});
 
-    const ctx: TCacheEntryAddedContext<TArgs, TData> = {
-      entry,
-      $cacheDataLoaded,
-      $cacheEntryRemoved: entry.$completed,
-    };
-
+    const ctx = { entry, $cacheDataLoaded, $cacheEntryRemoved: entry.$completed };
     try {
-      // Untracked, like the queryFn (see QueryCacheEntry._runQuery): the
-      // hook runs inside whatever created the entry.
-      const result = untracked(() => onCacheEntryAdded(keyed.value, ctx));
-      // Hook may be async — suppress unhandled rejection
+      const result = untracked(() => onCacheEntryAdded(entry.keyedArgs.value, ctx));
       void Promise.resolve(result).catch(() => {});
     } catch {
-      // Lifecycle errors are suppressed (per docs)
+      // Lifecycle errors do not affect the query.
     }
   }
 }

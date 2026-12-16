@@ -361,7 +361,7 @@ describe("stream queryFn — invalidateInFlight: 'join'", () => {
                 allowStreamPatches: true,
             });
             const entry = resource.getEntry(undefined, true);
-            entry.hold();
+            entry.holdManually();
             state.subscriber!.next({ items: [{ n: 1 }] });
 
             entry.invalidate({ inFlight: "cancel" });
@@ -370,7 +370,7 @@ describe("stream queryFn — invalidateInFlight: 'join'", () => {
                 draft.items[0]!.n = 99;
             });
             run2.next({ items: [] });
-            expect(entry.state$.peek().status).toBe("invalidating");
+            expect(entry.peek().payload.status).toBe("invalidating");
             return { resource, entry, state, run2 };
         }
 
@@ -562,6 +562,40 @@ describe("stream queryFn — optimistic patches", () => {
 // ==================== Imperative API over streams ====================
 
 describe("stream queryFn — ensure / fetch", () => {
+    it("fetch() captures the first synchronous emission on cold and cached entries", async () => {
+        let run = 0;
+        const resource = createResource({ queryFn: () => of(`first-${++run}`, `last-${run}`) });
+
+        await expect(resource.fetch()).resolves.toBe("first-1");
+        expect(resource.getState().data).toBe("last-1");
+        await expect(resource.fetch()).resolves.toBe("first-2");
+        expect(resource.getState().data).toBe("last-2");
+    });
+
+    it("fetch() sees the first emission even when a cache hook observes the new entry", async () => {
+        const resource = createResource({
+            queryFn: () => of("first", "last"),
+            onCacheEntryAdded: (_, { entry }) => {
+                entry.value$.obs.subscribe().unsubscribe();
+            },
+        });
+
+        await expect(resource.fetch()).resolves.toBe("first");
+        expect(resource.getState().data).toBe("last");
+    });
+
+    it("fetch() does not retry a cold synchronous failure, but retries it on the next call", async () => {
+        const failure = new Error("offline");
+        const queryFn = vi.fn()
+            .mockReturnValueOnce(new Observable<string>((subscriber) => subscriber.error(failure)))
+            .mockReturnValueOnce(of("recovered", "latest"));
+        const resource = createResource<void, string>({ queryFn });
+
+        await expect(resource.fetch()).rejects.toBe(failure);
+        expect(queryFn).toHaveBeenCalledTimes(1);
+        await expect(resource.fetch()).resolves.toBe("recovered");
+    });
+
     it("fetch() resolves with the first emission", async () => {
         const subject = new Subject<string>();
         const resource = createResource({ queryFn: () => subject.asObservable() });
@@ -599,9 +633,9 @@ describe("stream queryFn — ensure / fetch", () => {
             const { stream, state } = trackedStream<string>();
             const resource = createResource({ queryFn: () => stream, invalidateInFlight });
             const entry = resource.getEntry(undefined, true);
-            entry.hold();
+            entry.holdManually();
             state.subscriber!.next("live-1");
-            expect(entry.state$.peek()).toMatchObject({ status: "success", data: "live-1" });
+            expect(entry.peek().payload).toMatchObject({ status: "success", data: "live-1" });
 
             // An open stream at `success` has already delivered: `fetch` means a
             // fresh run, so the stream is resubscribed whatever the policy —
@@ -611,12 +645,11 @@ describe("stream queryFn — ensure / fetch", () => {
 
             expect(state.teardownCount).toBe(1);
             expect(state.subscribeCount).toBe(2);
-            expect(entry.isInvalidated).toBe(false);
-            expect(entry.state$.peek().status).toBe("invalidating");
+            expect(entry.peek().payload).toMatchObject({ status: "invalidating", isStale: false });
 
             state.subscriber!.next("live-2");
             await expect(promise).resolves.toBe("live-2");
-            expect(entry.state$.peek()).toMatchObject({ status: "success", data: "live-2" });
+            expect(entry.peek().payload).toMatchObject({ status: "success", data: "live-2" });
         },
     );
 });

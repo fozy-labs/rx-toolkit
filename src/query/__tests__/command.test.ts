@@ -120,32 +120,30 @@ describe("Command.execute", () => {
 
         const entry2 = command.getEntry("k1");
         expect(entry2).not.toBe(entry1);
-        expect(entry2!.state$.peek().data).toBe("result-2");
+        expect(entry2!.peek().payload.data).toBe("result-2");
     });
 
     it("calls complete() on existing entry when replacing with the same entry key", async () => {
-        let resolveFirst!: (val: string) => void;
         const command = createCommand<string, string>({
-            queryFn: async () =>
-                new Promise<string>((r) => {
-                    resolveFirst = r;
-                }),
+            queryFn: (args) => args === "a" ? new Promise<string>(() => {}) : Promise.resolve(args),
         });
 
-        command.execute("a", "k1");
+        const first = command.execute("a", "k1");
         const entry1 = command.getEntry("k1")!;
 
-        let completed = false;
-        entry1.completed$.subscribe(() => {
-            completed = true;
-        });
+        const second = command.execute("b", "k1");
+        expect(entry1.isCompleted).toBe(true);
+        await expect(first).rejects.toBeInstanceOf(CacheEntryRemovedError);
+        await expect(second).resolves.toBe("b");
+        expect(command.getEntry("k1")?.peek().payload.data).toBe("b");
+    });
 
-        // Trigger again with the same entry key — should complete the first entry
-        const command2queryFn = vi.fn(async () => "second");
-        // We need a new command or we just trigger again on the same
-        command.execute("b", "k1");
+    it("removes a completed command entry synchronously", async () => {
+        const command = createCommand({ queryFn: async (args) => args });
+        await command.execute("a", "k1");
 
-        expect(completed).toBe(true);
+        command.getEntry("k1")!.complete();
+        expect(command.getEntry("k1")).toBeNull();
     });
 
     it("creates a cache entry that is accessible via getEntry", async () => {
@@ -504,25 +502,18 @@ describe("Command.reset", () => {
             queryFn: async () => "data",
         });
 
-        command.execute("a", "k1");
-        command.execute("b", "k2");
+        const first = command.execute("a", "k1");
+        const second = command.execute("b", "k2");
 
         const entry1 = command.getEntry("k1")!;
         const entry2 = command.getEntry("k2")!;
 
-        let completed1 = false;
-        let completed2 = false;
-        entry1.completed$.subscribe(() => {
-            completed1 = true;
-        });
-        entry2.completed$.subscribe(() => {
-            completed2 = true;
-        });
-
         command.reset();
 
-        expect(completed1).toBe(true);
-        expect(completed2).toBe(true);
+        expect(entry1.isCompleted).toBe(true);
+        expect(entry2.isCompleted).toBe(true);
+        await expect(first).rejects.toBeInstanceOf(CacheEntryRemovedError);
+        await expect(second).rejects.toBeInstanceOf(CacheEntryRemovedError);
     });
 
     it("is safe to call when cache is empty", () => {
@@ -545,13 +536,13 @@ describe("Command.reset", () => {
 
         command.execute("a", "k1");
         await flushMicrotasks();
-        expect(command.getEntry("k1")!.state$.peek().data).toBe("data-1");
+        expect(command.getEntry("k1")!.peek().payload.data).toBe("data-1");
 
         command.reset();
 
         command.execute("a", "k1");
         await flushMicrotasks();
-        expect(command.getEntry("k1")!.state$.peek().data).toBe("data-2");
+        expect(command.getEntry("k1")!.peek().payload.data).toBe("data-2");
     });
 });
 
@@ -1219,19 +1210,17 @@ describe("onCacheEntryAdded lifecycle", () => {
     });
 
     it("$cacheDataLoaded resolves with data on first success", async () => {
-        let loadedData: string | undefined;
+        let loaded!: Promise<string>;
 
         const command = createCommand<string, string>({
             queryFn: async () => "loaded",
-            onCacheEntryAdded: async (_args, ctx) => {
-                loadedData = await ctx.$cacheDataLoaded;
+            onCacheEntryAdded: (_args, ctx) => {
+                loaded = ctx.$cacheDataLoaded;
             },
         });
 
-        command.execute("x", "k1");
-        await flushMicrotasks();
-
-        expect(loadedData).toBe("loaded");
+        await command.execute("x", "k1");
+        await expect(loaded).resolves.toBe("loaded");
     });
 
     it("$cacheDataLoaded rejects with CacheEntryRemovedError if entry completes before data", async () => {
@@ -1252,12 +1241,12 @@ describe("onCacheEntryAdded lifecycle", () => {
             },
         });
 
-        command.execute("x", "k1");
+        const execution = command.execute("x", "k1");
         const entry = command.getEntry("k1")!;
 
         // Complete the entry before queryFn resolves
         entry.complete();
-        await flushMicrotasks();
+        await expect(execution).rejects.toBeInstanceOf(CacheEntryRemovedError);
 
         expect(rejectedError).toBeInstanceOf(CacheEntryRemovedError);
     });
@@ -1313,7 +1302,7 @@ describe("onCacheEntryAdded lifecycle", () => {
             command.execute("x", "k1");
             await flushUnhandledRejections();
 
-            expect(command.getEntry("k1")!.state$.peek().data).toBe("data");
+            expect(command.getEntry("k1")!.peek().payload.data).toBe("data");
             expect(tracker.unhandled).toEqual([]);
         } finally {
             tracker.stop();
@@ -1635,9 +1624,9 @@ describe("Edge cases", () => {
             },
         });
 
-        command.execute("x", "k1");
+        const execution = command.execute("x", "k1");
         command.reset();
-        await flushMicrotasks();
+        await expect(execution).rejects.toBeInstanceOf(CacheEntryRemovedError);
 
         expect(removedResolved).toBe(true);
         expect(dataRejected).toBe(true);

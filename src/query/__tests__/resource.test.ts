@@ -435,7 +435,7 @@ describe("Resource.invalidate — lazy on an entry nobody holds", () => {
         resource.invalidate(1);
         // Nothing happens before the hold: the run below is the hold's.
         expect(queryFn).toHaveBeenCalledTimes(1);
-        expect(entry.isInvalidated).toBe(true);
+        expect(entry.peek().payload.isStale).toBe(true);
 
         await expect(resource.fetch(1)).resolves.toBe("data-2");
         expect(queryFn).toHaveBeenCalledTimes(2);
@@ -465,7 +465,7 @@ describe("Resource.invalidate — lazy on an entry nobody holds", () => {
         resource.invalidate(1);
         // Nothing happens before the hold: the run below is the hold's.
         expect(queryFn).toHaveBeenCalledTimes(1);
-        expect(entry.isInvalidated).toBe(true);
+        expect(entry.peek().payload.isStale).toBe(true);
 
         await resource.prefetch(1);
         expect(queryFn).toHaveBeenCalledTimes(2);
@@ -678,7 +678,7 @@ describe("Resource — invalidateInFlight", () => {
 
             expect(runs).toHaveLength(2);
             expect(runs[0]!.signal.aborted).toBe(true);
-            expect(resource.getEntry(1)!.isInvalidated).toBe(false);
+            expect(resource.getEntry(1)!.peek().payload.isStale).toBe(false);
 
             // The cancelled run's late answer is ignored; both callers get the fresh one.
             runs[0]!.resolve("stale");
@@ -772,14 +772,14 @@ describe("Resource — invalidateInFlight", () => {
 
             expect(running.signal.aborted).toBe(false);
             expect(runs).toHaveLength(2);
-            expect(entry.isInvalidated).toBe(true);
+            expect(entry.peek().payload.isStale).toBe(true);
 
             running.resolve("trailed");
             await flushMicrotasks();
             // The trailed run's result is not the answer: a fresh run follows.
             expect(settledWith).toBeNull();
             expect(runs).toHaveLength(3);
-            expect(entry.isInvalidated).toBe(false);
+            expect(entry.peek().payload.isStale).toBe(false);
 
             runs[2]!.resolve("fresh");
             await expect(fetched).resolves.toBe("fresh");
@@ -803,7 +803,7 @@ describe("Resource — invalidateInFlight", () => {
             const fetched = resource.fetch(1, { inFlight: "join" });
 
             expect(running.signal.aborted).toBe(false);
-            expect(entry.isInvalidated).toBe(false);
+            expect(entry.peek().payload.isStale).toBe(false);
             running.resolve("joined");
             await expect(fetched).resolves.toBe("joined");
             expect(runs).toHaveLength(2);
@@ -823,7 +823,7 @@ describe("Resource — invalidateInFlight", () => {
             // Held, the entry re-queries after the trailed run; unheld, it
             // keeps the mark for its next hold.
             expect(runs).toHaveLength(isHeld ? 3 : 2);
-            expect(resource.getEntry(1)!.isInvalidated).toBe(!isHeld);
+            expect(resource.getEntry(1)!.peek().payload.isStale).toBe(!isHeld);
         });
 
         it("with nothing in flight the policy makes no difference: a fresh run answers", async () => {
@@ -926,7 +926,7 @@ describe("Resource — invalidateInFlight", () => {
                 // The run behind the data.
                 resource.invalidate(1);
                 expect(runs).toHaveLength(2);
-                expect(entry.state$.peek().status).toBe("invalidating");
+                expect(entry.peek().payload.status).toBe("invalidating");
             }
             if (!isHeld) release();
 
@@ -935,7 +935,7 @@ describe("Resource — invalidateInFlight", () => {
             resource.invalidate(1);
             const staleRun = runs.at(-1)!;
             expect(staleRun.signal.aborted).toBe(false);
-            expect(entry.isInvalidated).toBe(true);
+            expect(entry.peek().payload.isStale).toBe(true);
             expect(entry.isMelting).toBe(!isHeld);
             return { ...controlled, entry, staleRun, runsBefore: runs.length };
         }
@@ -951,7 +951,7 @@ describe("Resource — invalidateInFlight", () => {
             // The stale run is cancelled and a fresh one goes out at once.
             expect(staleRun.signal.aborted).toBe(true);
             expect(runs).toHaveLength(runsBefore + 1);
-            expect(entry.isInvalidated).toBe(false);
+            expect(entry.peek().payload.isStale).toBe(false);
 
             // A late answer of the cancelled run is ignored.
             staleRun.resolve("stale");
@@ -960,7 +960,7 @@ describe("Resource — invalidateInFlight", () => {
 
             await expect(fetched).resolves.toBe("fresh");
             expect(resource.getState(1)).toMatchObject({ status: "success", data: "fresh" });
-            expect(entry.isInvalidated).toBe(false);
+            expect(entry.peek().payload.isStale).toBe(false);
             expect(runs).toHaveLength(runsBefore + 1);
         });
 
@@ -975,7 +975,7 @@ describe("Resource — invalidateInFlight", () => {
             runs.at(-1)!.resolve("fresh");
             await warmed;
             expect(resource.getState(1)).toMatchObject({ status: "success", data: "fresh" });
-            expect(entry.isInvalidated).toBe(false);
+            expect(entry.peek().payload.isStale).toBe(false);
             expect(entry.isMelting).toBe(!isHeld);
         });
     });
@@ -1626,6 +1626,27 @@ describe("Resource.getEntries", () => {
 // ==================== reset ====================
 
 describe("Resource.reset", () => {
+    it("ensure immediately after reset loads fresh data for the same key", async () => {
+        let calls = 0;
+        const resource = createResource<number, number>({ queryFn: async () => ++calls });
+        expect(await resource.ensure(1)).toBe(1);
+
+        resource.reset();
+        await expect(resource.ensure(1)).resolves.toBe(2);
+        expect(resource.getEntry(1)?.peek().payload.data).toBe(2);
+    });
+
+    it("reset rejects only the old pending wait, not an immediate ensure for the same key", async () => {
+        let calls = 0;
+        const resource = createResource<number, number>({ queryFn: async () => ++calls });
+        const first = resource.ensure(1);
+
+        resource.reset();
+        const second = resource.ensure(1);
+        await expect(first).rejects.toBeInstanceOf(CacheEntryRemovedError);
+        await expect(second).resolves.toBe(2);
+    });
+
     it("clears all cache entries and sets status to idle", async () => {
         const resource = createResource<number, string>({
             queryFn: async () => "data",
@@ -1672,7 +1693,7 @@ describe("Resource.reset", () => {
 
         const entry = resource.getEntry(1);
         expect(entry).not.toBeNull();
-        expect(entry!.state$.peek().data).toBe("data-2");
+        expect(entry!.peek().payload.data).toBe("data-2");
     });
 
     it("an effect re-creating its entry during reset gets one fresh entry, and reset returns", async () => {
@@ -1689,7 +1710,7 @@ describe("Resource.reset", () => {
             runs++;
             // Guard against the old runaway loop so a failure reports instead of hanging.
             if (runs > 20) return;
-            resource.getEntry$(1, true)().state$();
+            resource.getEntry$(1, true)().value$();
         });
         await flushMicrotasks();
         const first = resource.getEntry(1);
@@ -1705,7 +1726,7 @@ describe("Resource.reset", () => {
         expect(calls).toBe(2);
         expect(entries).toHaveLength(1);
         expect(entries[0]).not.toBe(first);
-        expect(entries[0].peek()).toMatchObject({ status: "success", data: 1 });
+        expect(entries[0]!.peek().payload).toMatchObject({ status: "success", data: 1 });
 
         eff.unsubscribe();
     });
@@ -2123,7 +2144,7 @@ describe("Concurrent triggers", () => {
 // ==================== Cache entry completion / cleanup ====================
 
 describe("Cache entry completion", () => {
-    it("entry removed from cache after completion", async () => {
+    it("removes the entry before completion reaches subscribers", async () => {
         const resource = createResource<number, string>({
             queryFn: async () => "data",
         });
@@ -2132,9 +2153,11 @@ describe("Cache entry completion", () => {
         await flushMicrotasks();
 
         const entry = resource.getEntry(1)!;
+        const onComplete = vi.fn(() => resource.getEntry(1));
+        entry.obs.subscribe({ complete: onComplete });
         entry.complete();
-        await flushMicrotasks();
 
+        expect(onComplete).toHaveReturnedWith(null);
         expect(resource.getEntry(1)).toBeNull();
         expect([...resource.getEntries()]).toHaveLength(0);
     });
@@ -2173,17 +2196,16 @@ describe("Cache entry completion", () => {
         await flushMicrotasks();
 
         const entry1 = resource.getEntry(1)!;
-        expect(entry1.state$.peek().data).toBe("v1");
+        expect(entry1.peek().payload.data).toBe("v1");
 
         entry1.complete();
-        await flushMicrotasks();
 
         resource.getEntry(1, true);
         await flushMicrotasks();
 
         const entry2 = resource.getEntry(1)!;
         expect(entry2).not.toBe(entry1);
-        expect(entry2.state$.peek().data).toBe("v2");
+        expect(entry2.peek().payload.data).toBe("v2");
     });
 });
 
@@ -3602,6 +3624,27 @@ describe("Resource.ensure", () => {
 // ==================== fetch ====================
 
 describe("Resource.fetch", () => {
+    it("join accepts a trailed request while trail waits for the following one", async () => {
+        let run = 0;
+        const resource = createResource<number, number>({ queryFn: async () => ++run });
+        const first = resource.fetch(1);
+        const trail = resource.fetch(1, { inFlight: "trail" });
+        const join = resource.fetch(1, { inFlight: "join" });
+
+        await expect(Promise.all([first, trail, join])).resolves.toEqual([1, 2, 1]);
+        expect(run).toBe(2);
+    });
+
+    it("reset rejects an outstanding fetch and a new fetch starts immediately", async () => {
+        let run = 0;
+        const resource = createResource<number, number>({ queryFn: async () => ++run });
+        const first = resource.fetch(1);
+        resource.reset();
+        const second = resource.fetch(1);
+        await expect(first).rejects.toBeInstanceOf(CacheEntryRemovedError);
+        await expect(second).resolves.toBe(2);
+    });
+
     it("creates a cold entry and resolves with fresh data", async () => {
         const resource = createResource<number, string>({
             queryFn: async () => "data",
@@ -3654,8 +3697,7 @@ describe("Resource.fetch", () => {
         await expect(resource.fetch(1)).rejects.toThrow("invalidation failed");
 
         const entry = resource.getEntry(1)!;
-        expect(entry.state$.peek().status).toBe("invalidate-error");
-        expect(entry.state$.peek().data).toBe("v1");
+        expect(entry.peek().payload).toMatchObject({ status: "invalidate-error", data: "v1" });
     });
 
     it("retries a previously failed entry", async () => {
@@ -3670,7 +3712,7 @@ describe("Resource.fetch", () => {
 
         resource.getEntry(1, true);
         await flushMicrotasks();
-        expect(resource.getEntry(1)!.state$.peek().status).toBe("error");
+        expect(resource.getEntry(1)!.peek().payload.status).toBe("error");
 
         expect(await resource.fetch(1)).toBe("recovered");
     });
@@ -3714,7 +3756,7 @@ describe("Resource.prefetch", () => {
 
         expect(result).toBeUndefined();
         expect(queryFn).toHaveBeenCalledTimes(1);
-        expect(resource.getEntry(1)!.state$.peek().data).toBe("data");
+        expect(resource.getEntry(1)!.peek().payload.data).toBe("data");
     });
 
     it("never rejects when the query fails", async () => {
@@ -3753,11 +3795,11 @@ describe("Resource.prefetch", () => {
         });
 
         await resource.prefetch(1);
-        expect(resource.getEntry(1)!.state$.peek().data).toBe("v1");
+        expect(resource.getEntry(1)!.peek().payload.data).toBe("v1");
 
         await resource.prefetch(1, { force: true });
         expect(callCount).toBe(2);
-        expect(resource.getEntry(1)!.state$.peek().data).toBe("v2");
+        expect(resource.getEntry(1)!.peek().payload.data).toBe("v2");
     });
 
     it("force: creates and loads a cold entry", async () => {
@@ -3767,7 +3809,7 @@ describe("Resource.prefetch", () => {
         await resource.prefetch(1, { force: true });
 
         expect(queryFn).toHaveBeenCalledTimes(1);
-        expect(resource.getEntry(1)!.state$.peek().data).toBe("data");
+        expect(resource.getEntry(1)!.peek().payload.data).toBe("data");
     });
 
     it("force: retries a previously failed entry and still never rejects", async () => {
@@ -3780,7 +3822,7 @@ describe("Resource.prefetch", () => {
         });
 
         await resource.prefetch(1);
-        expect(resource.getEntry(1)!.state$.peek().status).toBe("error");
+        expect(resource.getEntry(1)!.peek().payload.status).toBe("error");
 
         await expect(resource.prefetch(1, { force: true })).resolves.toBeUndefined();
         expect(callCount).toBe(2);
@@ -3804,7 +3846,7 @@ describe("Resource.prefetch", () => {
         await p;
 
         expect(queryFn).toHaveBeenCalledTimes(1);
-        expect(resource.getEntry(1)!.state$.peek().data).toBe("data");
+        expect(resource.getEntry(1)!.peek().payload.data).toBe("data");
     });
 
     it("force: invalidates an invalidate-error entry with fresh data", async () => {
@@ -3819,11 +3861,11 @@ describe("Resource.prefetch", () => {
 
         await resource.ensure(1); // v1
         await resource.fetch(1).catch(() => {}); // invalidate fails → invalidate-error
-        expect(resource.getEntry(1)!.state$.peek().status).toBe("invalidate-error");
+        expect(resource.getEntry(1)!.peek().payload.status).toBe("invalidate-error");
 
         await resource.prefetch(1, { force: true });
 
-        const state = resource.getEntry(1)!.state$.peek();
+        const state = resource.getEntry(1)!.peek().payload;
         expect(state.status).toBe("success");
         expect(state.data).toBe("v3");
     });

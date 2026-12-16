@@ -54,19 +54,23 @@ export class CacheEntry<TState> {
   readonly value$;
   readonly obs;
 
-  private readonly _completed = new PromiseResolver<void>();
+  private _isCompleted = false;
+  private _completed?: PromiseResolver<void>;
   private readonly _retainer;
   private readonly _held;
+  private readonly _onComplete?: () => void;
   private readonly _awaiter = new Awaiter<TState>();
 
   constructor(initialState: TState, options: {
     hooks?: SignalLifecycleHook<TState>[];
     onActive?: () => void;
     onMelting?: () => void;
+    onComplete?: () => void;
     retentionTime: number | false | ((state: TState) => number | false);
     devtoolsKey: string;
     beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TState>;
   }) {
+    this._onComplete = options.onComplete;
     this.state$ = new StateNode<TState>(initialState, {
       key: options.devtoolsKey,
       beforeDevtoolsPush: options.beforeDevtoolsPush,
@@ -94,12 +98,16 @@ export class CacheEntry<TState> {
     });
   }
 
-  get $completed() {
+  get $completed(): Promise<void> {
+    if (!this._completed) {
+      this._completed = new PromiseResolver<void>();
+      if (this.isCompleted) this._completed.resolve();
+    }
     return this._completed.promise;
   }
 
   get isCompleted(): boolean {
-    return this._completed.isSettled;
+    return this._isCompleted;
   }
 
   get isMelting(): boolean {
@@ -142,8 +150,13 @@ export class CacheEntry<TState> {
   complete(): void {
     if (this.isCompleted) return;
     this._retainer.dispose();
-    this._completed.resolve();
-    this.state$.dispose();
-    this._held.dispose();
+    this._isCompleted = true;
+    this._completed?.resolve();
+    try {
+      if (this._onComplete) untracked(this._onComplete);
+    } finally {
+      this.state$.dispose();
+      this._held.dispose();
+    }
   }
 }

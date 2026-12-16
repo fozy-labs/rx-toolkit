@@ -18,13 +18,38 @@ import type { MachinePending } from "../machine/MachinePending";
 import type {
   IPatchHandle,
   IQueryCacheEntry,
-  IQueryCacheEntryOptions,
   TInFlightPolicy,
   TInvalidateOptions,
   TKeyed,
   TQueryEntryState,
+  TQueryFnResult,
+  TQueryStartedContext,
 } from "@/query/types";
+import type { SignalLifecycleHook, TBeforeDevtoolsPushFn } from "@/signals/types";
 import type { Observable } from "rxjs";
+
+export interface IQueryCacheEntryOptions<TArgs, TData> {
+  keyedArgs: TKeyed<TArgs>;
+  hooks?: SignalLifecycleHook<TQueryEntryState<TArgs, TData>>[];
+  onActive?: () => void;
+  onMelting?: () => void;
+  /** Synchronously detach the entry from its owner before notifying subscribers. */
+  onComplete?: () => void;
+  retentionTime: number | false | ((state: TQueryEntryState<TArgs, TData>) => number | false);
+  devtoolsKeyPrefix?: string;
+  beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TQueryEntryState<TArgs, TData>>;
+  queryFn: (keyedArgs: TKeyed<TArgs>, signal: AbortSignal) => TQueryFnResult<TData>;
+  onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
+  mapError?: (error: unknown) => unknown;
+  /** Suppresses the initial request. A stale entry loads on its first hold. */
+  initialState?:
+    | { status: "pending"; args: TArgs; isStale: true }
+    | { status: "success"; args: TArgs; isStale: boolean; data: TData; updatedAt?: number };
+  invalidateInFlight?: TInFlightPolicy;
+  /** Return false to skip invalidation. */
+  beforeInvalidate?: () => boolean | void;
+  onStreamPatch?: () => void;
+}
 
 export class QueryCacheEntry<TArgs, TData>
   extends CacheEntry<TQueryEntryState<TArgs, TData>>
@@ -66,6 +91,7 @@ export class QueryCacheEntry<TArgs, TData>
         options.onActive?.();
       },
       onMelting: options.onMelting,
+      onComplete: options.onComplete,
     });
 
     this.keyedArgs = options.keyedArgs;

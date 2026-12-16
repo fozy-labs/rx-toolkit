@@ -12,15 +12,14 @@ import { CommandClutch } from "./CommandClutch";
 import { buildCommandEntryState } from "./entry-state";
 import { LinkManager } from "./LinkManager";
 
+import type { IQueryCacheEntryOptions } from "../cache/QueryCacheEntry";
 import type { TLinkedPatch } from "./LinkManager";
 import type {
   ICommand,
   ICommandClutch,
   ICommandConfig,
-  IQueryCacheEntryOptions,
   TArgsOrKeyed,
   TBoundCommand,
-  TCacheEntryAddedContext,
   TKeyed,
   TMapError,
 } from "@/query/types";
@@ -268,6 +267,9 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
         devtoolsKeyPrefix: this._key,
         mapError,
         onQueryStarted: this._onQueryStarted,
+        onComplete: () => {
+          if (this._cache.get(resolvedEntryKey) === entry) this._cache.delete(resolvedEntryKey);
+        },
         beforeInvalidate: () => false,
       },
     );
@@ -285,16 +287,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
       this._cache.set(resolvedEntryKey, entry);
     });
 
-    // Cleanup: remove entry from cache when it completes
-    void entry.$completed.then(() => {
-      // Guard: only remove if THIS entry is still the current one for the entry key
-      if (this._cache.get(resolvedEntryKey) === entry) {
-        this._cache.delete(resolvedEntryKey);
-      }
-    });
-
-    // Fire onCacheEntryAdded lifecycle hook
-    this._fireOnCacheEntryAdded(entry, keyed);
+    this._fireOnCacheEntryAdded(entry);
 
     return firstResult;
   }
@@ -388,38 +381,19 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     return (state) => configured(keyed.value, buildCommandEntryState<TArgs, TData, unknown>(state));
   }
 
-  // ==================== Private — Lifecycle Hooks ====================
+  private _fireOnCacheEntryAdded(entry: QueryCacheEntry<TArgs, TData>): void {
+    const onCacheEntryAdded = this._onCacheEntryAdded;
+    if (!onCacheEntryAdded) return;
 
-  private _fireOnCacheEntryAdded(entry: QueryCacheEntry<TArgs, TData>, keyed: TKeyed<TArgs>): void {
-    if (!this._onCacheEntryAdded) return;
+    const $cacheDataLoaded = entry.waitFor(Predicate.isSuccess).then(({ payload }) => payload.data!);
+    void $cacheDataLoaded.catch(() => {});
 
-    let resolveRemoved!: () => void;
-
-    const $cacheEntryRemoved = new Promise<void>((resolve) => {
-      resolveRemoved = resolve;
-    });
-
-    const $cacheDataLoaded = entry.whenFirstLoaded();
-
-    entry.completed$.subscribe(() => {
-      resolveRemoved();
-    });
-
-    const ctx: TCacheEntryAddedContext<TArgs, TData> = {
-      entry,
-      $cacheDataLoaded,
-      $cacheEntryRemoved,
-    };
-
+    const ctx = { entry, $cacheDataLoaded, $cacheEntryRemoved: entry.$completed };
     try {
-      // Untracked, like the queryFn (see QueryCacheEntry._runQuery): the
-      // hook runs inside whatever called execute().
-      const onCacheEntryAdded = this._onCacheEntryAdded;
-      const result = untracked(() => onCacheEntryAdded(keyed.value, ctx));
-      // Hook may be async — suppress unhandled rejection
+      const result = untracked(() => onCacheEntryAdded(entry.keyedArgs.value, ctx));
       void Promise.resolve(result).catch(() => {});
     } catch {
-      // Lifecycle errors are suppressed (per docs)
+      // Lifecycle errors do not affect the command.
     }
   }
 }

@@ -9,8 +9,8 @@ import { Signal } from "@/signals";
 import { Predicate } from "./Predicates";
 import { QueryCacheEntry } from "./QueryCacheEntry";
 
+import type { IQueryCacheEntryOptions } from "./QueryCacheEntry";
 import type {
-  IQueryCacheEntryOptions,
   TInFlightPolicy,
   TKeyed,
   TQueryEntryState,
