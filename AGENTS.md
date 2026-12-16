@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 ## Project
 
@@ -14,8 +14,7 @@
 ```bash
 pnpm vitest run src/signals/signals/State.test.ts   # single test file
 pnpm run lint:fix                # ESLint over src/
-pnpm run format                  # Prettier over src/
-pnpm run check:all               # pnpm run (ts-check + test + lint + format:check)
+pnpm run check:all               # pnpm run (ts-check + test + lint)
 pnpm run build                   # rimraf dist && tsc && tsc-alias --resolve-full-paths
 pnpm run demos                   # demos vite server
 ```
@@ -61,13 +60,24 @@ pnpm run demos                   # demos vite server
 - Path alias: `@/*` → `src/*`.
 - Each module has its own `index.ts` barrel.
 - File naming: classes/types PascalCase (`Signal.ts`), factories/utilities camelCase (`createResource.ts`); type suffixes like `XDefinition`, `XInstance`.
-- Base tests live next to code (`MyModule.test.ts`).
 - Code and code comments in **English**.
+
+## Testing
+
+- Base tests live next to code (`MyModule.test.ts`).
+- No useless tests.
+- No deepest hidden logic implement (only public api).
 
 ## Workflow
 
 - Documentation in `docs/` in **Russian**.
 - Conventional Commits, with adaptations: `chore(..)` for AI-environment setup.
-- Follow the [documentation rules](.claude/rules/working-agreement.md#documentation).
+- Load [git-rules](.agents/skills/git-rules/SKILL.md) before any Git or GitHub operation.
 - `docs/CHANGELOG.md` follows Keep a Changelog (links at the end of the file).
 - When changing `src/`, consider updating the matching demos in `apps/demos/`.
+
+## Documentation
+
+The user maintains all project documentation, including the changelog, agent instructions and rules. Do not create, edit or delete documentation without an explicit command. When documentation is out of sync with the code, tell the user.
+
+Code comments are exempt from this rule.

@@ -1,3 +1,10 @@
+---
+name: git-rules
+description: >-
+  Repository rules for Git and GitHub in fozy-labs/rx-toolkit. Use before any Git
+  or GitHub operation.
+---
+
 # Git and GitHub
 
 ## Host
@@ -12,7 +19,7 @@
 - Name the repository explicitly (`-R fozy-labs/rx-toolkit`) in every write command; do not rely on the current directory.
 - Pass any multi-line body through a file (`--body-file`).
 - Before opening an issue or a PR, search for an existing one (`gh-bot search issues "<text>" -R fozy-labs/rx-toolkit --include-prs`).
-- Issues are written in Russian, PRs in English; titles of both follow the commit format in [CLAUDE.md](../../CLAUDE.md).
+- Issues are written in Russian, PRs in English; titles of both follow the [project commit format](../../../AGENTS.md#workflow).
 
 ## Branches and merging
 
@@ -22,7 +29,7 @@
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs `ts-check`, `format:check`, `lint` and `test` on PRs to `main` and `develop`; run `pnpm run check:all` before pushing.
+Run `pnpm run check:all` before pushing. See the [CI workflow](../../../.github/workflows/ci.yml) for the checks on PRs to `main` and `develop`.
 
 ## Issues and PRs
 
