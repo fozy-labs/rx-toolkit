@@ -12,6 +12,8 @@ export default mergeConfig(
             },
         },
         test: {
+            // Give Mootant's baseline and mutants identical generated inputs.
+            seed: process.env.npm_lifecycle_event === "test:mutation" ? 42 : "random",
             setupFiles: ["src/__tests__/setup.ts"],
             include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
             coverage: {
