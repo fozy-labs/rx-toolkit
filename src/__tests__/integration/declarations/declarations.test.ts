@@ -51,21 +51,9 @@ function writeJson(path: string, value: unknown): void {
 
 /** The published package: the declarations of `src`, aliases resolved as the build does. */
 function buildPackage(): void {
-    const config = join(WORK, "tsconfig.build.json");
-    const toRoot = posix(relative(WORK, ROOT));
-    writeJson(config, {
-        extends: `${toRoot}/tsconfig.json`,
-        compilerOptions: {
-            outDir: posix(relative(WORK, join(PACKAGE, "dist"))),
-            declaration: true,
-            emitDeclarationOnly: true,
-            declarationMap: false,
-        },
-        include: [`${toRoot}/src/**/*`],
-        exclude: [`${toRoot}/src/**/*.test.ts`, `${toRoot}/src/**/__tests__/**`],
-    });
-    run(TSC, ["-p", config]);
-    run(TSC_ALIAS, ["-p", config, "--resolve-full-paths"]);
+    const outDir = join(PACKAGE, "dist");
+    run(TSC, ["--outDir", outDir, "--emitDeclarationOnly"]);
+    run(TSC_ALIAS, ["--outDir", outDir, "--resolve-full-paths"]);
     const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as Record<string, unknown>;
     writeJson(join(PACKAGE, "package.json"), {
         name: manifest.name,

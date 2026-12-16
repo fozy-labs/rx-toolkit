@@ -155,6 +155,7 @@ function emitDeclarations(entry: string, form: string): void {
     const { outDir: _outDir, ...options } = config.options;
     const program = ts.createProgram([entry], {
         ...options,
+        rootDir: ROOT,
         noEmit: false,
         declaration: true,
         emitDeclarationOnly: true,
@@ -181,7 +182,7 @@ function measure(variant: string, file: string, allowErrors = false): Measure {
         config,
         JSON.stringify({
             extends: `${toRoot}/tsconfig.json`,
-            compilerOptions: { noEmit: true, types: [], baseUrl: toRoot, paths: { "@/*": ["src/*"] } },
+            compilerOptions: { noEmit: true, types: [], rootDir: toRoot },
             include: [],
             files: [relative(dir, file).replaceAll("\\", "/")],
         }),
