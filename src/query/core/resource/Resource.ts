@@ -4,6 +4,7 @@ import { untracked } from "@/signals/base/untracked";
 
 import { abortReason } from "../../lib/abortReason";
 import { toKeyed as toKeyedUtil } from "../../lib/toKeyed";
+import { Predicate } from "../cache/Predicates";
 import { QueryCacheEntry } from "../cache/QueryCacheEntry";
 
 import { buildEntryState, IDLE_ENTRY_STATE } from "./entry-state";
@@ -176,34 +177,26 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   /**
    * Ensure data is available for the given arguments and resolve with it.
    */
-  ensure(args: TArgsOrKeyed<TArgs>, options?: TResourceEnsureOptions): Promise<TData> {
-    if (options?.signal?.aborted) {
-      return Promise.reject(abortReason(options.signal));
-    }
+  async ensure(args: TArgsOrKeyed<TArgs>, options?: TResourceEnsureOptions): Promise<TData> {
+    const signal = options?.signal;
+    if (signal?.aborted) throw abortReason(signal);
 
-    // A user-supplied serializeArgs may throw synchronously; convert it into
-    // a rejection so the promise contract holds (prefetch then swallows it,
-    // keeping its never-rejects guarantee).
-    let keyed: TKeyed<TArgs>;
-    try {
-      keyed = this.toKeyed(args);
-    } catch (error) {
-      return Promise.reject(error);
-    }
+    const keyed = this.toKeyed(args);
     const existing = this._cache.get(keyed.key);
+    const entry = existing ?? this._createEntry(keyed);
 
-    if (!existing) {
-      return this._getOrCreate(keyed).whenLoaded(options?.signal);
+    // A cold stream may already have failed synchronously. Only retry a prior failure.
+    if (existing?.peek().payload.status === "error") existing.retry();
+
+    let state = entry.peek();
+    if (Predicate.isLoaded(state)) {
+      entry.nudge();
+    } else {
+      state = await entry.waitFor(Predicate.isLoaded, { hold: true, signal });
     }
 
-    // A failed entry has no data to hand back — kick off a retry before
-    // awaiting. A marked (lazily invalidated) entry resolves with the data
-    // it has; the hold `whenLoaded` takes starts its revalidation behind.
-    if (existing.peek().status === "error") {
-      existing.retry();
-    }
-
-    return existing.whenLoaded(options?.signal);
+    if (!Predicate.isDataState(state)) throw state.payload.error;
+    return state.payload.data;
   }
 
   /**
@@ -235,16 +228,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
 
   /**
    * Warm the cache for the given arguments without surfacing the result.
-   *
-   * A fire-and-forget {@link ensure}: reuses cached data when present, creates
-   * the entry synchronously, never rejects, and — unlike {@link ensure} — is
-   * intentionally not abort-aware so speculative warm-ups survive navigation.
-   * With `options.force` it warms with *fresh* data instead (a fire-and-forget
-   * {@link fetch}, `options.inFlight` included): an existing entry is
-   * invalidated, or retried after an error.
-   *
-   * @param args - Query arguments (or a {@link TKeyed} wrapper).
-   * @param options - See {@link TResourcePrefetchOptions}.
    */
   prefetch(args: TArgsOrKeyed<TArgs>, options?: TResourcePrefetchOptions): Promise<void> {
     const settled = options?.force ? this.fetch(args, { inFlight: options.inFlight }) : this.ensure(args);
@@ -398,7 +381,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     if (!onCacheEntryAdded) return;
 
     const $cacheDataLoaded = entry
-      .waitFor(({ payload }) => payload.status === "success")
+      .waitFor(Predicate.isSuccess)
       .then(({ payload }) => payload.data!);
 
     void $cacheDataLoaded.catch(() => {});

@@ -1,2 +1,2 @@
-export * from "./CacheEntry";
+export * from "./Predicates";
 export * from "./QueryCacheEntry";

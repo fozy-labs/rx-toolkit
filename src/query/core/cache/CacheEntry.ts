@@ -110,6 +110,13 @@ export class CacheEntry<TState> {
     return !this.isCompleted && !this.isMelting;
   }
 
+  /** Briefly activate an idle entry and restart its retention timer. */
+  nudge(): void {
+    if (!this.isMelting || this.isCompleted) return;
+    const release = this._retainer.hold();
+    release();
+  }
+
   holdManually(): () => void {
     return this._retainer.hold();
   }

@@ -12,6 +12,8 @@ export interface TWaitForOptions {
    * delays its eviction.
    */
   hold?: boolean;
+  /** Abort this wait and release its hold without cancelling the underlying query. */
+  signal?: AbortSignal;
 }
 
 // ==================== QueryCacheEntry Options & Interface ====================
@@ -46,8 +48,8 @@ export interface IQueryCacheEntry<TArgs, TData> {
   /**
    * Resolve with the first state — the current one included — that matches
    * `predicate`. Rejects with `CacheEntryRemovedError` once the entry is
-   * removed, or with what the predicate throws. A pending wait is shared per
-   * predicate and mode.
+   * removed, or with what the predicate throws. Pending waits share a promise
+   * when the predicate, hold mode and abort signal are the same.
    */
   waitFor(
     predicate: (state: TQueryEntryState<TArgs, TData>) => boolean,

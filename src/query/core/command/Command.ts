@@ -5,6 +5,7 @@ import { untracked } from "@/signals/base/untracked";
 import { KEYED_BRAND } from "../../constants";
 import { abortReason } from "../../lib/abortReason";
 import { isKeyed } from "../../lib/toKeyed";
+import { Predicate } from "../cache/Predicates";
 import { QueryCacheEntry } from "../cache/QueryCacheEntry";
 
 import { CommandClutch } from "./CommandClutch";
@@ -144,7 +145,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     // entry: a `retentionTime` policy sees `success` or `error`, never
     // `pending`.
     const holdUntilSettled = (): Promise<TData> => {
-      return entry.waitFor((state) => !state.inFlight, { hold: true }).then(
+      return entry.waitFor(Predicate.isNotRunning, { hold: true }).then(
         ({ payload }) => {
           if (payload.status === "success") return payload.data;
           throw payload.error;

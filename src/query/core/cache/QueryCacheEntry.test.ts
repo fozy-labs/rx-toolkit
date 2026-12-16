@@ -6,6 +6,7 @@ import { CacheEntryRemovedError, EmptyStreamError } from "@/query/core/errors";
 import { toKeyed } from "@/query/lib/toKeyed";
 import { Signal } from "@/signals";
 
+import { Predicate } from "./Predicates";
 import { QueryCacheEntry } from "./QueryCacheEntry";
 
 import type {
@@ -101,7 +102,7 @@ function deferred<T>() {
 
 type TState = TQueryEntryState<void, number>;
 
-const isSuccess = (state: TState) => state.payload.status === "success";
+const { isSuccess } = Predicate;
 const isRunning = (state: TState) => state.inFlight !== null;
 
 describe("QueryCacheEntry — onQueryStarted", () => {
@@ -291,6 +292,63 @@ describe("QueryCacheEntry — waitFor", () => {
     await expect(entry.waitFor(predicate)).resolves.toBe(entry.peek());
   });
 
+  it("shares only waits with the same predicate, hold mode and signal", async () => {
+    const { entry, runs } = createControlledEntry({ isHeld: false });
+    const first = new AbortController();
+    const second = new AbortController();
+    const held = entry.waitFor(isSuccess, { hold: true, signal: first.signal });
+    const plain = entry.waitFor(isSuccess, { signal: first.signal });
+    const other = entry.waitFor(isSuccess, { hold: true, signal: second.signal });
+    const independent = entry.waitFor(isSuccess, { hold: true });
+
+    expect(entry.waitFor(isSuccess, { signal: first.signal, hold: true })).toBe(held);
+    expect(plain).not.toBe(held);
+    expect(other).not.toBe(held);
+    expect(independent).not.toBe(other);
+
+    const reason = new Error("cancelled");
+    first.abort(reason);
+    await expect(held).rejects.toBe(reason);
+    await expect(plain).rejects.toBe(reason);
+    expect(entry.isActive).toBe(true);
+
+    runs[0]!.resolve(42);
+    await expect(other).resolves.toMatchObject({ payload: { data: 42 } });
+    await expect(independent).resolves.toBe(entry.peek());
+    expect(entry.isMelting).toBe(true);
+  });
+
+  it("aborting the last held wait releases the entry and stops checking its predicate", async () => {
+    const { entry, runs } = createControlledEntry({ isHeld: false });
+    const controller = new AbortController();
+    const predicate = vi.fn(isSuccess);
+    const wait = entry.waitFor(predicate, { hold: true, signal: controller.signal });
+    expect(entry.isActive).toBe(true);
+
+    controller.abort();
+    await expect(wait).rejects.toMatchObject({ name: "AbortError" });
+    expect(entry.isMelting).toBe(true);
+    expect(runs[0]!.signal.aborted).toBe(false);
+
+    runs[0]!.resolve(1);
+    await flushMicrotasks();
+    expect(predicate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an already aborted wait before checking the state or activating the entry", async () => {
+    const { entry, runs } = createControlledEntry({
+      isHeld: false,
+      initialState: { status: "pending", args: undefined, isStale: true },
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const predicate = vi.fn(isRunning);
+
+    await expect(entry.waitFor(predicate, { hold: true, signal: controller.signal })).rejects.toBe(controller.signal.reason);
+    expect(predicate).not.toHaveBeenCalled();
+    expect(runs).toHaveLength(0);
+  });
+
   it("rejects only the wait whose predicate throws", async () => {
     const { entry, runs } = createControlledEntry();
     const boom = new Error("bad predicate");
@@ -358,6 +416,18 @@ describe("QueryCacheEntry — holds", () => {
     const other = entry.holdManually();
     expect(entry.isMelting).toBe(false);
     other();
+    expect(entry.isMelting).toBe(true);
+  });
+
+  it("nudge() revalidates a stale entry without keeping it active", () => {
+    const { entry, runs } = createControlledEntry({
+      isHeld: false,
+      initialState: { status: "success", args: undefined, data: 1, isStale: true },
+    });
+
+    entry.nudge();
+
+    expect(runs).toHaveLength(1);
     expect(entry.isMelting).toBe(true);
   });
 
@@ -1769,6 +1839,25 @@ describe("QueryCacheEntry — invalidate() with a promise run in flight", () => 
   // ---------- trail ----------
 
   describe("trail", () => {
+    it("distinguishes cached data, the trailed failure and the fresh outcome", async () => {
+      const { entry, runs } = await createInvalidating({ invalidateInFlight: "trail" });
+      entry.invalidate();
+
+      const loaded = entry.waitFor(Predicate.isLoaded);
+      const settled = entry.waitFor(Predicate.isSettled);
+      const revalidated = entry.waitFor(Predicate.isRevalidated);
+      const success = entry.waitFor(Predicate.isSuccess);
+
+      runs[1]!.reject(new Error("trailed"));
+      await flushMicrotasks();
+      runs[2]!.resolve(3);
+
+      await expect(loaded).resolves.toMatchObject({ payload: { status: "invalidating", data: 1 } });
+      await expect(settled).resolves.toMatchObject({ payload: { status: "invalidate-error", isStale: true } });
+      await expect(revalidated).resolves.toMatchObject({ payload: { status: "success", data: 3 } });
+      await expect(success).resolves.toMatchObject({ payload: { data: 3 } });
+    });
+
     it("active, pending: marks the entry and lets the run settle; the settle revalidates at once", async () => {
       const { entry, runs } = createControlledEntry({ invalidateInFlight: "trail" });
 

@@ -223,11 +223,11 @@ describe("Resource constructor", () => {
         const ensured = resource.ensure(99);
         // The hold `ensure` takes starts the revalidation before it resolves.
         expect(queryFn).toHaveBeenCalledTimes(1);
-        expect(resource.getEntry(99)!.state$.peek().status).toBe("invalidating");
+        expect(resource.getEntry(99)!.peek().payload.status).toBe("invalidating");
         await expect(ensured).resolves.toBe("stale-data");
 
         await flushMicrotasks();
-        expect(resource.getEntry(99)!.state$.peek()).toMatchObject({ status: "success", data: "fresh" });
+        expect(resource.getEntry(99)!.peek().payload).toMatchObject({ status: "success", data: "fresh" });
     });
 
     it("hydration skips entries where serialized key doesn't match snapshot key", () => {
@@ -447,12 +447,12 @@ describe("Resource.invalidate — lazy on an entry nobody holds", () => {
         resource.invalidate(1);
         // Nothing happens before the hold: the run below is the hold's.
         expect(queryFn).toHaveBeenCalledTimes(1);
-        expect(entry.isInvalidated).toBe(true);
+        expect(entry.peek().payload.isStale).toBe(true);
 
         const ensured = resource.ensure(1);
         // The hold `ensure` takes starts the revalidation before it resolves.
         expect(queryFn).toHaveBeenCalledTimes(2);
-        expect(entry.state$.peek().status).toBe("invalidating");
+        expect(entry.peek().payload.status).toBe("invalidating");
         await expect(ensured).resolves.toBe("data-1");
 
         await flushMicrotasks();
@@ -481,7 +481,7 @@ describe("Resource.invalidate — lazy on an entry nobody holds", () => {
             // One hold cycle arms retention; the entry then melts, marked.
             await resource.ensure(1);
             resource.invalidate(1);
-            expect(resource.getEntry(1)!.isInvalidated).toBe(true);
+            expect(resource.getEntry(1)!.peek().payload.isStale).toBe(true);
 
             vi.advanceTimersByTime(1000);
             await flushMicrotasks();
@@ -1939,19 +1939,17 @@ describe("onCacheEntryAdded lifecycle", () => {
     });
 
     it("$cacheDataLoaded resolves on first success", async () => {
-        let loadedData: string | undefined;
+        let loaded!: Promise<string>;
 
         const resource = createResource<number, string>({
             queryFn: async () => "loaded",
-            onCacheEntryAdded: async (_args, ctx) => {
-                loadedData = await ctx.$cacheDataLoaded;
+            onCacheEntryAdded: (_args, ctx) => {
+                loaded = ctx.$cacheDataLoaded;
             },
         });
 
         resource.getEntry(1, true);
-        await flushMicrotasks();
-
-        expect(loadedData).toBe("loaded");
+        await expect(loaded).resolves.toBe("loaded");
     });
 
     it("$cacheDataLoaded rejects with CacheEntryRemovedError if removed before success", async () => {
@@ -2728,7 +2726,7 @@ describe("Lifecycle hooks error paths", () => {
     });
 
     it("$cacheDataLoaded resolves even when first query fails then retry succeeds", async () => {
-        let loadedData: string | undefined;
+        let loaded!: Promise<string>;
         let callCount = 0;
 
         const resource = createResource<number, string>({
@@ -2737,20 +2735,17 @@ describe("Lifecycle hooks error paths", () => {
                 if (callCount === 1) throw new Error("initial fail");
                 return "recovered";
             },
-            onCacheEntryAdded: async (_args, ctx) => {
-                loadedData = await ctx.$cacheDataLoaded;
+            onCacheEntryAdded: (_args, ctx) => {
+                loaded = ctx.$cacheDataLoaded;
             },
         });
 
-        resource.getEntry(1, true);
+        const entry = resource.getEntry(1, true);
         await flushMicrotasks();
-        expect(loadedData).toBeUndefined();
+        expect(entry.peek().payload.status).toBe("error");
 
-        // Retry should resolve $cacheDataLoaded
-        resource.getEntry(1)!.retry();
-        await flushMicrotasks();
-
-        expect(loadedData).toBe("recovered");
+        entry.retry();
+        await expect(loaded).resolves.toBe("recovered");
     });
 
     it("async onCacheEntryAdded rejection is an unhandled promise (sync catch only)", async () => {
@@ -3457,6 +3452,30 @@ describe("CacheEntry — set after complete() is ignored", () => {
 // ==================== ensure ====================
 
 describe("Resource.ensure", () => {
+    it("does not retry a cold stream that fails synchronously", async () => {
+        const error = new Error("no data");
+        const queryFn = vi.fn(() => new Observable<string>((subscriber) => subscriber.error(error)));
+        const resource = createResource<number, string>({ queryFn });
+
+        await expect(resource.ensure(1)).rejects.toBe(error);
+        expect(queryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("returns the cached value even if revalidation emits synchronously", async () => {
+        let count = 0;
+        const resource = createResource<number, number>({
+            queryFn: () => new Observable((subscriber) => {
+                subscriber.next(++count);
+                subscriber.complete();
+            }),
+        });
+
+        expect(await resource.ensure(1)).toBe(1);
+        resource.invalidate(1);
+        expect(await resource.ensure(1)).toBe(1);
+        expect(await resource.ensure(1)).toBe(2);
+    });
+
     it("creates a cold entry and resolves with its first loaded data", async () => {
         const queryFn = vi.fn(async () => "data");
         const resource = createResource<number, string>({ queryFn });
@@ -3516,7 +3535,7 @@ describe("Resource.ensure", () => {
         // Held, as an entry with a mounted consumer is: invalidate() re-runs at once.
         holdEntry(resource, 1);
         resource.invalidate(1);
-        expect(resource.getEntry(1)!.state$.peek().status).toBe("invalidating");
+        expect(resource.getEntry(1)!.peek().payload.status).toBe("invalidating");
 
         // ensure hands back the stale value without waiting for the invalidation
         expect(await resource.ensure(1)).toBe("v1");
@@ -3547,7 +3566,7 @@ describe("Resource.ensure", () => {
 
         resource.getEntry(1, true);
         await flushMicrotasks();
-        expect(resource.getEntry(1)!.state$.peek().status).toBe("error");
+        expect(resource.getEntry(1)!.peek().payload.status).toBe("error");
 
         const data = await resource.ensure(1);
         expect(data).toBe("recovered");

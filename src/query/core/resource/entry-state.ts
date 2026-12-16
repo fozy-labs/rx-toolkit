@@ -78,7 +78,7 @@ export function buildPendingEntryState<TArgs, TError>(
  */
 export function buildEntryState<TArgs, TData, TError>(
   args: TArgs,
-  entryState: TQueryEntryState<TArgs, TData>,
+  { payload: entryState }: TQueryEntryState<TArgs, TData>,
 ): Exclude<TResourceEntryState<TArgs, TData, TError>, TResourceEntryIdleState> {
   switch (entryState.status) {
     // Rows 2 / 10.
