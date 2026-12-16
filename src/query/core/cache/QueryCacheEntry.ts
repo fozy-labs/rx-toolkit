@@ -28,6 +28,12 @@ import type {
 import type { SignalLifecycleHook, TBeforeDevtoolsPushFn } from "@/signals/types";
 import type { Observable } from "rxjs";
 
+type TQueryEvent<TData>
+  = | { type: "open" }
+    | { type: "next"; data: TData }
+    | { type: "error"; error: unknown }
+    | { type: "complete" };
+
 export interface IQueryCacheEntryOptions<TArgs, TData> {
   keyedArgs: TKeyed<TArgs>;
   hooks?: SignalLifecycleHook<TQueryEntryState<TArgs, TData>>[];
@@ -208,6 +214,16 @@ export class QueryCacheEntry<TArgs, TData>
     return Machine.of(this.peek(), this._setMachine);
   }
 
+  override set(state: TQueryEntryState<TArgs, TData>, actionName?: string): void {
+    // A direct write can displace a run whose producer never responds.
+    // Machine transitions use super.set and handle their own cancellation.
+    const previous = this.peek().inFlight?.abortController;
+    Batcher.run(() => {
+      super.set(state, actionName);
+      if (previous && previous !== state.inFlight?.abortController) previous.abort();
+    });
+  }
+
   override complete(): void {
     this.peek().inFlight?.abortController.abort();
     super.complete();
@@ -232,13 +248,6 @@ export class QueryCacheEntry<TArgs, TData>
   private _normalizeError(error: unknown): unknown {
     if (error instanceof PreMappedError) return error.error;
     return this._mapError ? this._mapError(error) : error;
-  }
-
-  private _settle(machine: MachineBase<TArgs, TData>, actionName: string): void {
-    Batcher.run(() => {
-      machine.commit(actionName);
-      if (machine.state.payload.isStale) this.invalidate();
-    });
   }
 
   private readonly _setMachine = (machine: MachineBase<TArgs, TData>, actionName?: string): void => {
@@ -282,55 +291,121 @@ export class QueryCacheEntry<TArgs, TData>
 
     if (isObservable(result)) {
       const run = this._fireOnQueryStarted(controller.signal, true);
-      // The query may have synchronously patched, invalidated or replaced this run.
-      const machine = this.getMachine();
-      if (controller.signal.aborted || machine.state.inFlight?.abortController !== controller) return;
-      if (machine.status !== "pending" && machine.status !== "invalidating") return;
-      machine.start({ isStreamReceived: true, abortController: controller }).commit("[rxt] Stream opened");
+      this._receive(controller, run, { type: "open" });
       if (!controller.signal.aborted) untracked(() => this._subscribeStream(result, controller, run));
       return;
     }
 
     const run = this._fireOnQueryStarted(controller.signal, false);
-    // Two handlers, not `.then().catch()`:
-    //      a throw while settling is not a failure of this run.
-    result.then(
-      (data) => {
-        if (controller.signal.aborted) return;
+    void result.then(
+      (data) => this._receive(controller, run, { type: "next", data }),
+      (error: unknown) => this._receive(controller, run, { type: "error", error }),
+    );
+  }
 
-        const machine = this.getMachine();
+  private _receive(
+    controller: AbortController,
+    run: QueryRun<TArgs, TData> | undefined,
+    event: TQueryEvent<TData>,
+  ): void {
+    if (controller.signal.aborted) return;
+    // The producer or onQueryStarted may have patched, cancelled or replaced the run.
+    const machine = this.getMachine();
+    if (!Machine.isRunning(machine) || machine.state.inFlight.abortController !== controller) {
+      controller.abort();
+      return;
+    }
 
-        switch (machine.status) {
-          case "pending":
-            this._settle(machine.success(data), "[rxt] Query loaded");
-            break;
-          case "invalidating":
-            this._settle(machine.rebase(data), "[rxt] Query invalidated");
-            break;
-          case "error":
-          case "invalidate-error":
-          case "success":
-            console.warn(`[rxt] Receive data in unexpected state: ${machine.status}`);
-            break;
-          default:
-            assertUnreachable(machine);
-        }
-        run?.next(data);
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
+    const isStream = machine.state.inFlight.isStreamReceived;
+    let committed = false;
+    const commit = (next: MachineBase<TArgs, TData>, action: string, onCommit?: () => void) => {
+      // Error mapping and patch replay may have replaced this run.
+      if (controller.signal.aborted || this.peek().inFlight?.abortController !== controller) {
+        controller.abort();
+        return;
+      }
+      Batcher.run(() => {
+        next.commit(action);
+        committed = true;
+        // Settle after the write, before a trailing run or the flush can throw.
+        onCommit?.();
+        // A live stream carries a trailing refresh until it closes.
+        if (next.state.inFlight ? next.violated : next.state.payload.isStale) this.invalidate();
+      });
+    };
 
-        const machine = this.getMachine();
+    try {
+      switch (event.type) {
+        case "open":
+          if (machine.status === "success") {
+            controller.abort();
+            return;
+          }
 
-        if (machine.status !== "pending" && machine.status !== "invalidating") {
-          console.warn(`[rxt] Receive error in unexpected state: ${machine.status}`);
+          commit(
+            machine.start({ isStreamReceived: true, abortController: controller }),
+            "[rxt] Stream opened",
+          );
+          return;
+        case "next": {
+          const next = machine.status === "pending"
+            ? machine.success(event.data)
+            : machine.status === "invalidating"
+              ? machine.rebase(event.data)
+              : machine.next(event.data);
+
+          const action = isStream
+            ? "[rxt] Stream emit data"
+            : machine.status === "pending"
+              ? "[rxt] Query loaded"
+              : "[rxt] Query invalidated";
+
+          commit(next, action, () => run?.next(event.data));
           return;
         }
+        case "error": {
+          const action = !isStream
+            ? "[rxt] Query error"
+            : event.error instanceof EmptyStreamError
+              ? "[rxt] Stream empty"
+              : "[rxt] Stream error";
 
-        this._settle(machine.fail(this._normalizeError(error)), "[rxt] Query error");
-        run?.reject(error);
-      },
-    );
+          commit(
+            machine.fail(this._normalizeError(event.error)),
+            action,
+            () => run?.reject(event.error),
+          );
+          return;
+        }
+        case "complete":
+          commit(
+            machine.closeStream(),
+            "[rxt] Stream complete",
+            () => run?.complete(),
+          );
+      }
+    } catch (error) {
+      if (!committed) {
+        run?.reject(event.type === "error" ? event.error : error);
+        this._discardRun(controller);
+      }
+      console.error("[QueryCacheEntry] Error while settling a query.", error);
+    }
+  }
+
+  /** A failed write is not a producer result. Leave the entry available for a fresh load. */
+  private _discardRun(controller: AbortController): void {
+    const current = this.getMachine();
+    if (!Machine.isRunning(current) || current.state.inFlight.abortController !== controller) return;
+    const cancelled = current.abort();
+    // An abort listener may have started a replacement synchronously.
+    if (this.peek().inFlight?.abortController !== controller) return;
+    try {
+      cancelled.markStale().commit("[rxt] Discard failed query write");
+    } catch (cleanupError) {
+      // The same hook may reject the cleanup write too.
+      console.error("[QueryCacheEntry] Failed to clear a discarded query.", cleanupError);
+    }
   }
 
   private _subscribeStream(
@@ -342,54 +417,23 @@ export class QueryCacheEntry<TArgs, TData>
 
     const subscription = stream.subscribe({
       next: (data) => {
-        if (controller.signal.aborted) return;
         hasEmitted = true;
-
-        const machine = this.getMachine();
-        if (machine.state.inFlight?.abortController !== controller) return;
-        run?.next(data);
-
-        switch (machine.status) {
-          case "pending":
-            machine.success(data).commit("[rxt] Stream emit data");
-            return;
-          case "invalidating":
-          case "success": {
-            const next = machine.status === "invalidating" ? machine.rebase(data) : machine.next(data);
-            Batcher.run(() => {
-              next.commit("[rxt] Stream emit data");
-              if (next.violated) this.invalidate();
-            });
-            return;
-          }
-          case "error":
-          case "invalidate-error":
-            console.warn(`[QueryCacheEntry] received stream data in unexpected state: ${machine.status}`);
-            return;
-          default:
-            assertUnreachable(machine);
-        }
+        this._receive(
+          controller,
+          run,
+          { type: "next", data },
+        );
       },
-      error: (error: unknown) => {
-        if (controller.signal.aborted) return;
-        const machine = this.getMachine();
-        if (!Machine.isRunning(machine) || machine.state.inFlight.abortController !== controller) return;
-        run?.reject(error);
-        this._settle(machine.fail(this._normalizeError(error)), "[rxt] Stream error");
-      },
-      complete: () => {
-        if (controller.signal.aborted) return;
-        const machine = this.getMachine();
-        if (!Machine.isRunning(machine) || machine.state.inFlight.abortController !== controller) return;
-        if (!hasEmitted) {
-          const error = new EmptyStreamError();
-          run?.reject(error);
-          this._settle(machine.fail(this._normalizeError(error)), "[rxt] Stream empty");
-        } else {
-          run?.complete();
-          this._settle(machine.closeStream(), "[rxt] Stream complete");
-        }
-      },
+      error: (error: unknown) => this._receive(
+        controller,
+        run,
+        { type: "error", error },
+      ),
+      complete: () => this._receive(
+        controller,
+        run,
+        hasEmitted ? { type: "complete" } : { type: "error", error: new EmptyStreamError() },
+      ),
     });
 
     const listener = () => subscription.unsubscribe();

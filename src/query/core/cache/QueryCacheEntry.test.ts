@@ -2,6 +2,7 @@ import { Observable, of, Subject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
+import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/helpers/unhandled-rejections";
 import { CacheEntryRemovedError, EmptyStreamError } from "@/query/core/errors";
 import { toKeyed } from "@/query/lib/toKeyed";
 import { Signal } from "@/signals";
@@ -106,6 +107,174 @@ const { isSuccess } = Predicate;
 const isRunning = (state: TState) => state.inFlight !== null;
 
 describe("QueryCacheEntry — onQueryStarted", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function milestones(ctx: TQueryStartedContext<void, number>) {
+    return Promise.allSettled([ctx.$queryFulfilled, ctx.$queryStream.firstReceived, ctx.$queryStream.allReceived]);
+  }
+
+  it.each(["success", "error"] as const)(
+    "keeps the committed promise %s when an effect throws, without an unhandled rejection",
+    async (status) => {
+      const report = vi.spyOn(console, "error").mockImplementation(() => {});
+      const tracker = await trackUnhandledRejections();
+      const response = deferred<number>();
+      const raw = new Error("producer");
+      const reaction = new Error("effect");
+      const settled = vi.fn();
+      const entry = createEntry<void, number>({
+        queryFn: () => response.promise,
+        mapError: () => "mapped",
+        onQueryStarted: (_, ctx) => milestones(ctx).then(settled),
+      });
+      const effect = Signal.effect(() => {
+        if (entry.value$().payload.status === status) throw reaction;
+      });
+
+      try {
+        if (status === "success") response.resolve(42);
+        else response.reject(raw);
+        await flushUnhandledRejections();
+
+        expect(payloadOf(entry)).toMatchObject(status === "success" ? { status, data: 42 } : { status, error: "mapped" });
+        expect(settled).toHaveBeenCalledWith(status === "success" ? [
+          { status: "fulfilled", value: { data: 42 } },
+          { status: "fulfilled", value: 42 },
+          { status: "fulfilled", value: 42 },
+        ] : Array(3).fill({ status: "rejected", reason: raw }));
+        expect(tracker.unhandled).toEqual([]);
+        expect(report).toHaveBeenCalledWith(expect.any(String), reaction);
+      } finally {
+        effect.unsubscribe();
+        tracker.stop();
+      }
+    },
+  );
+
+  it.each(["promise", "stream", "stream open"] as const)("rejects a failed %s write before reporting data", async (kind) => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("write failed");
+    const settled = vi.fn();
+    const stream = new Subject<number>();
+    const entry = createEntry<void, number>({
+      queryFn: () => kind === "promise" ? Promise.resolve(1) : stream,
+      hooks: [{
+        onChange: ({ payload, inFlight }) => {
+          if (kind === "stream open" ? inFlight?.isStreamReceived : payload.status === "success") throw failure;
+        },
+      }],
+      onQueryStarted: (_, ctx) => milestones(ctx).then(settled),
+    });
+
+    stream.next(1);
+    await flushUnhandledRejections();
+    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "pending", isStale: true } });
+    expect(settled).toHaveBeenCalledWith(Array(3).fill({ status: "rejected", reason: failure }));
+    expect(report).toHaveBeenCalledWith(expect.any(String), failure);
+    expect(stream.observed).toBe(false);
+  });
+
+  it.each(["promise", "stream"] as const)("set() cancels a displaced %s run before any response", async (kind) => {
+    const response = deferred<number>();
+    const stream = new Subject<number>();
+    const settled = vi.fn();
+    const entry = createEntry<void, number>({
+      queryFn: () => kind === "promise" ? response.promise : stream,
+      onQueryStarted: (_, ctx) => milestones(ctx).then(settled),
+    });
+    const { payload } = entry.peek();
+    if (payload.status !== "pending") throw new Error("Expected an initial load");
+    const replacement: TState = {
+      payload,
+      inFlight: { isStreamReceived: false, abortController: new AbortController() },
+    };
+
+    entry.set(replacement);
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(settled).toHaveBeenCalledWith(Array(3).fill({
+      status: "rejected", reason: expect.objectContaining({ name: "AbortError" }),
+    }));
+    expect(stream.observed).toBe(false);
+
+    response.resolve(1);
+    stream.next(1);
+    await flushMicrotasks();
+    expect(entry.peek()).toBe(replacement);
+  });
+
+  it("does not overwrite a replacement made while mapping the old run's error", async () => {
+    const replacement: TState = {
+      payload: { status: "success", args: undefined, data: 2, updatedAt: 1, error: null, patchState: null, isStale: false },
+      inFlight: null,
+    };
+    let run!: TQueryStartedContext<void, number>;
+    const entry = createEntry<void, number>({
+      queryFn: () => Promise.reject(new Error("old")),
+      mapError: () => {
+        entry.set(replacement);
+        return "mapped";
+      },
+      onQueryStarted: (_, ctx) => {
+        run = ctx;
+      },
+    });
+
+    await expect(run.$queryFulfilled).rejects.toMatchObject({ name: "AbortError" });
+    expect(entry.peek()).toBe(replacement);
+  });
+
+  it("keeps the raw rejection when a hook prevents the error write", async () => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const raw = new Error("producer");
+    const failure = new Error("write failed");
+    let run!: TQueryStartedContext<void, number>;
+    createEntry<void, number>({
+      queryFn: () => Promise.reject(raw),
+      mapError: () => "mapped",
+      hooks: [{
+        onChange: ({ payload }) => {
+          if (payload.status === "error") throw failure;
+        },
+      }],
+      onQueryStarted: (_, ctx) => {
+        run = ctx;
+      },
+    });
+
+    await expect(run.$queryFulfilled).rejects.toBe(raw);
+    expect(report).toHaveBeenCalledWith(expect.any(String), failure);
+  });
+
+  it("keeps a stream open after an effect throws on its first emission", async () => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reaction = new Error("effect");
+    const stream = new Subject<number>();
+    let run!: TQueryStartedContext<void, number>;
+    const entry = createEntry<void, number>({
+      queryFn: () => stream,
+      onQueryStarted: (_, ctx) => {
+        run = ctx;
+      },
+    });
+    const effect = Signal.effect(() => {
+      if (entry.value$().payload.data === 1) throw reaction;
+    });
+    try {
+      stream.next(1);
+      await expect(run.$queryFulfilled).resolves.toEqual({ data: 1 });
+      stream.next(2);
+      stream.complete();
+      await expect(run.$queryStream.allReceived).resolves.toBe(2);
+      expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "success", data: 2 } });
+      expect(report).toHaveBeenCalledWith(expect.any(String), reaction);
+    } finally {
+      effect.unsubscribe();
+    }
+  });
+
   it("reports each attempt with its own raw outcome after the entry settles", async () => {
     const error = new Error("failed");
     const started = vi.fn<(args: string, ctx: TQueryStartedContext<string, number>) => void>();

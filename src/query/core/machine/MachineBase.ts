@@ -1,9 +1,9 @@
-import type { TInFlight, TQueryEntryState } from "@/query/types";
+import type { TInFlight, TInFlightStream, TQueryEntryState } from "@/query/types";
 
 export type TCommit<TArgs, TData> = (machine: MachineBase<TArgs, TData>, actionName?: string) => void;
 
 export type TRunning = {
-  readonly state: { inFlight: TInFlight };
+  readonly state: { inFlight: TInFlight | TInFlightStream };
 };
 
 export abstract class MachineBase<
