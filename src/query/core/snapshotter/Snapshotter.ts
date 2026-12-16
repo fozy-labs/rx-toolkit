@@ -1,7 +1,7 @@
 import { CURRENT_SNAPSHOT_VERSION } from "../../constants";
 import { confirmedData } from "../machine";
 
-import type { Resource } from "../resource/Resource";
+import type Resource from "../resource/Resource";
 import type { TApiSnapshot, TResourceSnapshot, TResourceSnapshotEntry } from "@/query/types";
 
 export interface TSnapshotterOptions {

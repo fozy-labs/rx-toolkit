@@ -16,21 +16,6 @@ export function pendingEntryPayload<TArgs>(args: TArgs): TQueryEntryPendingState
   };
 }
 
-/**
- * The state a cache entry hydrated from a snapshot starts in: its data, as a
- * settled `success`.
- */
-export function snapshotEntryState<TArgs, TData>(snapshot: {
-  args: TArgs;
-  data: TData;
-  updatedAt: number;
-}): TQueryEntrySuccessState<TArgs, TData> {
-  return {
-    payload: { ...snapshot, status: "success", error: null, patchState: null, isStale: false },
-    inFlight: null,
-  };
-}
-
 // ==================== State predicates ====================
 
 // States that carry data and support patching

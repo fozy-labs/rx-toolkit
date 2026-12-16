@@ -1,10 +1,18 @@
 import type { TLifecycleHookOption, TMapError } from "./api";
 import type { IQueryCacheEntry, TCacheEntryAddedContext, TQueryStartedContext } from "./cache";
-import type { TArgsOrKeyed, TArgsOrVoid, TInFlightPolicy, TInvalidateOptions, TKeyed, TRetentionTime } from "./common";
+import type {
+  TArgsOrKeyed,
+  TArgsOrVoid,
+  TInFlightPolicy,
+  TInvalidateOptions,
+  TKeyed,
+  TQueryEntryState,
+  TRetentionTime,
+} from "./common";
 import type { TInvalidateOnOptions } from "./invalidate-on";
 import type { TDataSlotCurrent, TDataSlotNone, TErrorSlot, TResourceClutchState } from "./state";
 import type { TArgsOrVoidOrSkip, TResourceSnapshot } from "@/query";
-import type { ReadonlySignal } from "@/signals/types";
+import type { ReadonlySignal, TBeforeDevtoolsPushFn } from "@/signals/types";
 import type { Observable } from "rxjs";
 
 // ==================== Resource Interface ====================
@@ -333,6 +341,14 @@ export interface IResourceConfig<TArgs, TData> {
    * @default "cancel"
    */
   invalidateInFlight?: TInFlightPolicy;
+  /**
+   * Intercepts what each cache entry of this resource reports to the
+   * devtools — e.g. to redact sensitive data. Call `push` with the value to
+   * show (the state as is or a transformed copy) and the action name; skip
+   * the call to leave that update out. Only the devtools see the result, the
+   * entry's state is untouched. Defaults to pushing every state as is.
+   */
+  beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TQueryEntryState<TArgs, TData>>;
 }
 
 // ==================== Resource Options ====================
@@ -340,7 +356,13 @@ export interface IResourceConfig<TArgs, TData> {
 export interface TResourceOptions<TArgs, TData>
   extends Pick<
     IResourceConfig<TArgs, TData>,
-    "queryFn" | "key" | "placeholderData" | "snapshotable" | "allowStreamPatches" | "invalidateInFlight"
+    | "queryFn"
+    | "key"
+    | "placeholderData"
+    | "snapshotable"
+    | "allowStreamPatches"
+    | "invalidateInFlight"
+    | "beforeDevtoolsPush"
   >,
   Partial<Pick<IResourceConfig<TArgs, TData>, "serializeArgs">> {
   /**

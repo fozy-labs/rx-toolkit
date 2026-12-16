@@ -28,13 +28,13 @@ export type TErrorContext = {
   key?: string;
 } & (
   | {
-    source: "query";
+    source: "resource";
     /**
      * Reserved for re-running this failed query. **Not implemented yet:**
      * calling it throws. To re-query after an Error Boundary reset, call
      * `resource.invalidate(args)` before resetting the boundary.
      */
-    retry: () => void;
+    retry: (actionName?: string) => void;
   }
   | { source: "command" }
 );

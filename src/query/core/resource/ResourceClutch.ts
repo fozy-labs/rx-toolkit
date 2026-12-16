@@ -8,7 +8,7 @@ import { errorSlotOf, isDataState } from "../machine/machine-helpers";
 import { buildEntryState, buildPendingEntryState, IDLE_ENTRY_STATE } from "./entry-state";
 
 import type { QueryCacheEntry } from "../cache/QueryCacheEntry";
-import type { Resource } from "./Resource";
+import type Resource from "./Resource";
 import type {
   IResourceClutch,
   TArgsOrKeyed,

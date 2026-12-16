@@ -7,6 +7,7 @@ export default fozy(
   },
   {
     rules: {
+      "ts/no-floating-promises": "off",
       "ts/no-useless-constructor": "off",
       "ts/unified-signatures": "off",
     },

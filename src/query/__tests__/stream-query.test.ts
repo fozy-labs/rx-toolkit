@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/helpers/unhandled-rejections";
 import { EmptyStreamError } from "@/query/core/errors";
-import { Resource } from "@/query/core/resource/Resource";
+import Resource from "@/query/core/resource/Resource";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type { IResourceConfig, TQueryStartedContext } from "@/query/types";
 

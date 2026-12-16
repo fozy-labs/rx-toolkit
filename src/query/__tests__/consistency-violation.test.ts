@@ -2,7 +2,7 @@ import { Subject } from "rxjs";
 import { describe, expect, it } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
-import { Resource } from "@/query/core/resource/Resource";
+import Resource from "@/query/core/resource/Resource";
 import { ResourceClutch } from "@/query/core/resource/ResourceClutch";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type { IResourceConfig, TQueryEntryState } from "@/query/types";

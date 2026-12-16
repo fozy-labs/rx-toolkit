@@ -1,9 +1,9 @@
 import type { TLifecycleHookOption, TMapError } from "./api";
 import type { IQueryCacheEntry, TCacheEntryAddedContext, TQueryStartedContext } from "./cache";
-import type { TArgsOrKeyed, TInvalidateOptions, TRetentionTime } from "./common";
+import type { TArgsOrKeyed, TInvalidateOptions, TQueryEntryState, TRetentionTime } from "./common";
 import type { IResource, TBoundResource } from "./resource";
 import type { TCommandClutchState, TErrorSlot } from "./state";
-import type { ReadonlySignal } from "@/signals/types";
+import type { ReadonlySignal, TBeforeDevtoolsPushFn } from "@/signals/types";
 
 // ==================== Link Types ====================
 
@@ -203,6 +203,14 @@ export interface TCommandOptions<TArgs, TData> {
   onQueryStarted?: TLifecycleHookOption<
     (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>
   >;
+  /**
+   * Intercepts what each cache entry of this command reports to the
+   * devtools — e.g. to redact sensitive data. Call `push` with the value to
+   * show (the state as is or a transformed copy) and the action name; skip
+   * the call to leave that update out. Only the devtools see the result, the
+   * entry's state is untouched. Defaults to pushing every state as is.
+   */
+  beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TQueryEntryState<TArgs, TData>>;
 }
 
 // ==================== Command Config (internal) ====================
@@ -238,4 +246,6 @@ export interface ICommandConfig<TArgs, TData> {
   onCacheEntryAdded?: (args: TArgs, ctx: TCacheEntryAddedContext<TArgs, TData>) => void;
   /** Called every time `queryFn` starts. See lifecycle hooks documentation. */
   onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
+  /** See {@link TCommandOptions.beforeDevtoolsPush}. */
+  beforeDevtoolsPush?: TCommandOptions<TArgs, TData>["beforeDevtoolsPush"];
 }

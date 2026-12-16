@@ -6,7 +6,7 @@ import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/
 import type { QueryCacheEntry } from "@/query/core/cache/QueryCacheEntry";
 import { CacheEntryRemovedError } from "@/query/core/errors";
 import { pendingEntryPayload } from "@/query/core/machine/machine-helpers";
-import { Resource } from "@/query/core/resource/Resource";
+import Resource from "@/query/core/resource/Resource";
 import { ResourceClutch } from "@/query/core/resource/ResourceClutch";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type {

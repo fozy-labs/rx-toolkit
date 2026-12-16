@@ -4,7 +4,7 @@ import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import type { DevtoolsLike } from "@/common/devtools";
 import { SharedOptions } from "@/common/options/SharedOptions";
 import { QueryCacheEntry } from "@/query/core/cache";
-import { Resource } from "@/query/core/resource/Resource";
+import Resource from "@/query/core/resource/Resource";
 import { stableStringify } from "@/query/lib/stableStringify";
 import { toKeyed } from "@/query/lib/toKeyed";
 import type { IQueryCacheEntryOptions, IResourceConfig } from "@/query/types";
@@ -296,5 +296,26 @@ describe("query devtools — beforeDevtoolsPush", () => {
         expect(devtools.pushes).toEqual([]);
 
         entry.complete();
+    });
+
+    it("is taken from the resource config by every entry of the resource", async () => {
+        const devtools = installDevtools();
+        const resource = createResource<number, string>({
+            key: "user",
+            queryFn: async (id) => `data-${id}`,
+            beforeDevtoolsPush: (state, push, actionName) => {
+                push(state, actionName === undefined ? undefined : `resource:${actionName}`);
+            },
+        });
+
+        resource.getEntry(1, true);
+        resource.getEntry(2, true);
+        await flushMicrotasks();
+
+        // Independent of the action labels themselves: every labelled push of
+        // both entries went through the resource's interceptor.
+        const labelled = devtools.pushes.filter((push) => push.actionName !== undefined);
+        expect(labelled.map((push) => push.key)).toEqual(["user:1", "user:2"]);
+        expect(labelled.every((push) => push.actionName!.startsWith("resource:"))).toBe(true);
     });
 });

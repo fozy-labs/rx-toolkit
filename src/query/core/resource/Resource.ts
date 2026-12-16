@@ -6,7 +6,6 @@ import { untracked } from "@/signals/base/untracked";
 import { abortReason } from "../../lib/abortReason";
 import { toKeyed as toKeyedUtil } from "../../lib/toKeyed";
 import { QueryCacheEntry } from "../cache/QueryCacheEntry";
-import { snapshotEntryState } from "../machine/machine-helpers";
 import { IntervalClock } from "../revalidator";
 
 import { buildEntryState, IDLE_ENTRY_STATE } from "./entry-state";
@@ -28,7 +27,6 @@ import type {
   TInvalidateOptions,
   TKeyed,
   TMapError,
-  TQueryEntryState,
   TQueryFnResult,
   TQueryStartedContext,
   TResourceEnsureOptions,
@@ -41,7 +39,7 @@ import type { ReadonlySignal } from "@/signals";
 /**
  * Data-fetching abstraction with caching and SWR.
  */
-export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData, TError> {
+class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData, TError> {
   private readonly _cache = unstable_KeyedSignal.state<QueryCacheEntry<TArgs, TData>>();
 
   private readonly _queryFn: (args: TArgs, abortSignal: AbortSignal) => TQueryFnResult<TData>;
@@ -55,6 +53,10 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
   private readonly _onQueryStarted;
   private readonly _allowStreamPatches: boolean;
   private readonly _invalidateInFlight: TInFlightPolicy | undefined;
+  private readonly _beforeDevtoolsPush: IResourceConfig<TArgs, TData>["beforeDevtoolsPush"];
+
+  // One time error flag.
+  private readonly _streamPatchWarned = false;
 
   constructor(
     config: IResourceConfig<TArgs, TData>,
@@ -69,6 +71,7 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
     this._onQueryStarted = config.onQueryStarted;
     this._allowStreamPatches = config.allowStreamPatches ?? false;
     this._invalidateInFlight = config.invalidateInFlight;
+    this._beforeDevtoolsPush = config.beforeDevtoolsPush;
 
     if (config.snapshot) {
       for (const [key, snap] of Object.entries(config.snapshot.entries)) {
@@ -376,23 +379,6 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
   // ==================== Private ====================
 
   /**
-   * Run the user's queryFn, converting a synchronous throw (possible with a
-   * non-async queryFn) into a rejected promise. Without this the throw would
-   * escape the QueryCacheEntry constructor on the initial run — no entry
-   * created, prefetch()/ensure()/fetch() throwing synchronously — and escape
-   * `_execute` on invalidate()/retry() after the entry had already moved to
-   * invalidating/pending, stranding it there. As a rejection it flows through
-   * the entry's state (→ error / invalidate-error) like any other query failure.
-   */
-  private _callQueryFn(args: TArgs, signal: AbortSignal): TQueryFnResult<TData> {
-    try {
-      return this._queryFn(args, signal);
-    } catch (error) {
-      return Promise.reject(error);
-    }
-  }
-
-  /**
    * One-time warning for optimistic patches created while a query stream is
    * open (see `allowStreamPatches`). Wired into every entry as `onStreamPatch`.
    */
@@ -426,19 +412,21 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
 
   private _createEntry(
     keyed: TKeyed<TArgs>,
-    initialState?: TQueryEntryState<TArgs, TData>,
-    isInvalidated = false,
+    initialState?: IQueryCacheEntryOptions<TArgs, TData>["initialState"],
   ): QueryCacheEntry<TArgs, TData> {
-    // Capture the initial run's lifecycle context for onQueryStarted.
-    // During the QueryCacheEntry constructor, _execute() fires synchronously,
-    // calling wrappedQueryFn before `entry` is assigned. We save the context
-    // in the `else` branch and fire onQueryStarted after construction.
-
     let entry!: QueryCacheEntry<TArgs, TData>;
     let initialRunLifecycle: TQueryRunLifecycle<TData> | null = null;
 
     const wrappedQueryFn = (keyedArgs: TKeyed<TArgs>, signal: AbortSignal): TQueryFnResult<TData> => {
-      const raw = this._callQueryFn(keyedArgs.value, signal);
+      let raw;
+
+      // TODO сделать тут синхронную блокировку, до момента пока QueryCacheEntry создается
+
+      try {
+        raw = this._queryFn(keyedArgs.value, signal);
+      } catch (error) {
+        return Promise.reject(error);
+      }
 
       // No hook — hand the run to the entry untouched (streams stay uninstrumented).
       if (!this._onQueryStarted) return raw;
@@ -456,29 +444,37 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
       return result;
     };
 
+    const wrappedMapError = (error: unknown): unknown => {
+      return this._mapError(error, {
+        source: "resource",
+        args: keyed.value,
+        entryKey: keyed.key,
+        key: this._key,
+        retry: (actionName?: string) => {
+          entry.retry(actionName);
+        },
+      });
+    };
+
     entry = new QueryCacheEntry<TArgs, TData>(
       {
         queryFn: wrappedQueryFn,
         retentionTime: this._entryRetentionTime(keyed),
         keyedArgs: keyed,
         devtoolsKeyPrefix: this._key,
-        mapError: this._mapError,
-        errorSource: "query",
+        mapError: wrappedMapError,
         initialState,
-        isInvalidated,
         invalidateInFlight: this._invalidateInFlight,
-        beforeDevtoolsPush: undefined,
+        beforeDevtoolsPush: this._beforeDevtoolsPush,
         onStreamPatch: this._allowStreamPatches ? undefined : this._warnStreamPatch,
       },
-      this._entryInternals,
     );
-    this._attachIntervalClock(entry, keyed);
 
     // Register in cache
     this._cache.set(keyed.key, entry);
 
     // Cleanup: remove entry from cache when it completes (retention expired)
-    entry.completed$.subscribe(() => {
+    entry.$completed.finally(() => {
       this._cache.delete(keyed.key);
     });
 
@@ -497,7 +493,7 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
     key: string,
     meta: { args: TArgs; data: TData; updatedAt: number; isStale: boolean },
   ): void {
-    const initialState = snapshotEntryState<TArgs, TData>(meta);
+    const initialState: IQueryCacheEntryOptions<TArgs, TData>["initialState"] = { ...meta, status: "success" };
 
     const keyed = this.toKeyed(meta.args);
 
@@ -509,7 +505,7 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
       return;
     }
 
-    this._createEntry(keyed, initialState, meta.isStale);
+    this._createEntry(keyed, initialState);
   }
 
   private _attachIntervalClock(entry: QueryCacheEntry<TArgs, TData>, keyed: TKeyed<TArgs>): void {
@@ -634,3 +630,5 @@ export class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs
     }
   }
 }
+
+export default Resource;

@@ -6,7 +6,7 @@ import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/
 import { Command } from "@/query/core/command/Command";
 import { CacheEntryRemovedError } from "@/query/core/errors";
 import { isDataState } from "@/query/core/machine/machine-helpers";
-import { Resource } from "@/query/core/resource/Resource";
+import Resource from "@/query/core/resource/Resource";
 import { stableStringify } from "@/query/lib/stableStringify";
 import { toKeyed } from "@/query/lib/toKeyed";
 import type {

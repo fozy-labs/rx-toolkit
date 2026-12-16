@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type { TInvalidateOnOptions } from "@/query/types";
 
-import { Resource } from "../resource/Resource";
+import Resource from "../resource/Resource";
 
 import { EnvironmentMonitor } from "./EnvironmentMonitor";
 

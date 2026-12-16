@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockIn
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import { SKIP } from "@/query/constants";
-import { Resource } from "@/query/core/resource/Resource";
+import Resource from "@/query/core/resource/Resource";
 import { ResourceClutch } from "@/query/core/resource/ResourceClutch";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type { IResourceClutch, IResourceConfig, TResourceClutchState } from "@/query/types";

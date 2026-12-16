@@ -4,7 +4,7 @@ import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import { createApi } from "@/query/api/createApi";
 import type { QueryCacheEntry } from "@/query/core/cache/QueryCacheEntry";
 import { ProjectionItemMissingError } from "@/query/core/errors";
-import type { Resource } from "@/query/core/resource/Resource";
+import Resource from "@/query/core/resource/Resource";
 import type { TInFlightPolicy, TResourceEntryIdleState, TResourceEntryState } from "@/query/types";
 
 type TUser = { id: number; name: string };

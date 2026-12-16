@@ -4,7 +4,7 @@ import { stableStringify } from "@/query/lib/stableStringify";
 
 import { Command } from "../command/Command";
 import { ProjectionRuntime } from "../projection-resource/ProjectionRuntime";
-import { Resource } from "../resource/Resource";
+import Resource from "../resource/Resource";
 import { EnvironmentMonitor } from "../revalidator";
 import { Snapshotter } from "../snapshotter";
 
@@ -202,6 +202,7 @@ export class Api implements IApi {
       snapshotable: opts.snapshotable,
       allowStreamPatches: opts.allowStreamPatches,
       invalidateInFlight: opts.invalidateInFlight,
+      beforeDevtoolsPush: opts.beforeDevtoolsPush,
     };
 
     const resource = new Resource<TArgs, TData>(config, entryInternals, revalidation);

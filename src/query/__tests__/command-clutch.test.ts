@@ -5,7 +5,7 @@ import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/
 import { Command } from "@/query/core/command/Command";
 import type { ICommandForClutch } from "@/query/core/command/CommandClutch";
 import { CommandClutch } from "@/query/core/command/CommandClutch";
-import { Resource } from "@/query/core/resource/Resource";
+import Resource from "@/query/core/resource/Resource";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type {
     ICommandClutch,
