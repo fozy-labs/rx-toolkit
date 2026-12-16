@@ -1,22 +1,25 @@
-# AGENTS.md
+# Main Instructions
 
 ## Project
 
-`@fozy-labs/rx-toolkit` — a framework-agnostic (with react first class support) reactive state-management library: signals, a query cache and forms.
+`@fozy-labs/rx-toolkit` — a framework-agnostic reactive state-management library with first-class React support: signals, a query cache and forms.
 
-- TypeScript-first, ESM-only; published to npm from `dist/`.
-- Peer deps: `rxjs`, `react`. Runtime dep: `immer`.
-- Schemas: any Standard Schema; `zod` is a devDependency for tests only, not shipped.
-- Vitest with `jsdom`.
+- TypeScript-first, ESM-only; published to npm from `dist/`. Tooling: `typescript@5.9.2`, `pnpm@11.1.2`.
+- Peer deps: `rxjs@^7.0.0`, `react@^19.0.0` (optional). Runtime dep: `immer@^10.1.3`.
+- Schemas: any Standard Schema; `zod@4.1.11` is a devDependency for tests only, not shipped.
+- Testing: `vitest`, `@vitest/coverage-v8` and `@vitest/ui` pinned together at `5.2.0-beta.3`, with `jsdom@^31.0.0` and `mootant@^0.4.0`.
 
 ## Commands
 
 ```bash
-pnpm vitest run src/signals/signals/State.test.ts   # single test file
-pnpm run lint:fix                # ESLint over src/
-pnpm run check:all               # pnpm run (ts-check + test + lint)
-pnpm run build                   # rimraf dist && tsc && tsc-alias --resolve-full-paths
-pnpm run demos                   # demos vite server
+pnpm run lint:fix     # eslint src/ --fix
+pnpm run check:all    # pnpm run (ts-check + test + lint)
+pnpm run build        # rimraf dist && tsc && tsc-alias --resolve-full-paths
+pnpm run demos        # pnpm --dir apps/demos run dev
+
+pnpm vitest run [test-filter...]         # Run matching tests (default: all)
+pnpm run test:mutation [source-path...]  # Mutate files or directories (default: src/)
+pnpm run test:coverage [test-filter...]  # Run matching tests with coverage (default: all)
 ```
 
 ## Map
@@ -54,6 +57,7 @@ pnpm run demos                   # demos vite server
 - `src/__tests__/` — integrations tests and shared tests utils.
 - `apps/demos/` — demos app package.
 - `.tmp/` — temporary files and scratches. Gitignored.
+- `AGENTS.md` — this file.
 
 ## Code style
 
@@ -67,12 +71,15 @@ pnpm run demos                   # demos vite server
 - Base tests live next to code (`MyModule.test.ts`).
 - No useless tests.
 - No deepest hidden logic implement (only public api).
+- For generated inputs and action sequences, use [Vitest Seeded Tests](https://main.vitest.dev/guide/seeded-tests/) (`context.random`, `repeats`, `shrink: true`). Start each run with fresh state.
+- Reproduce a failure with the `Replay` command Vitest prints. Keep the minimized example as a regression case when it exposes a bug.
+- `pnpm run test:mutation` fixes the Vitest seed at `42` so the baseline and mutants see the same inputs. Use `pnpm vitest run <test-file> --seed 42` to reproduce them.
 
 ## Workflow
 
 - Documentation in `docs/` in **Russian**.
 - Conventional Commits, with adaptations: `chore(..)` for AI-environment setup.
-- Load [git-rules](.agents/skills/git-rules/SKILL.md) before any Git or GitHub operation.
+- Load `git-rules` skill before any Git or GitHub operation.
 - `docs/CHANGELOG.md` follows Keep a Changelog (links at the end of the file).
 - When changing `src/`, consider updating the matching demos in `apps/demos/`.
 
