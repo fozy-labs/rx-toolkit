@@ -1,7 +1,7 @@
 import type { SKIP } from "../constants";
 import type { TInvalidateOptions } from "./common";
 import type { TBoundResource } from "./resource";
-import type { TResourceClutchIdleState, TResourceClutchState, TSuspenseResourceState } from "./state";
+import type { TResourceSwrIdleState, TResourceSwrState, TSuspenseResourceState } from "./state";
 
 // ==================== Multi-resource input ====================
 
@@ -19,11 +19,11 @@ export type TSuspenseResourcesInput = Readonly<Record<string, TAnyBoundResource>
 
 // ==================== Per-slot mapping ====================
 
-/** The clutch state of one slot: `TResourceClutchState` of its resource, idle for `SKIP`. */
+/** The SWR state of one slot: `TResourceSwrState` of its resource, idle for `SKIP`. */
 export type TResourcesSlotState<TSlot>
   = TSlot extends TBoundResource<infer TArgs, infer TData, infer TError>
-    ? TResourceClutchState<TArgs, TData, TError>
-    : TResourceClutchIdleState;
+    ? TResourceSwrState<TArgs, TData, TError>
+    : TResourceSwrIdleState;
 
 /** The data of one slot once the aggregate has data: `null` for `SKIP`. */
 export type TResourcesSlotData<TSlot> = TSlot extends TBoundResource<any, infer TData, any> ? TData : null;
@@ -31,10 +31,10 @@ export type TResourcesSlotData<TSlot> = TSlot extends TBoundResource<any, infer 
 /** The error of one slot; `never` for `SKIP`. */
 export type TResourcesSlotError<TSlot> = TSlot extends TBoundResource<any, any, infer TError> ? TError : never;
 
-/** Per-slot clutch states, in the shape of the input. */
+/** Per-slot SWR states, in the shape of the input. */
 export type TResourcesStates<T> = { -readonly [K in keyof T]: TResourcesSlotState<T[K]> };
 
-/** Per-slot clutch states of `useSuspenseResources` — each one has data. */
+/** Per-slot SWR states of `useSuspenseResources` — each one has data. */
 export type TSuspenseResourcesStates<T> = {
   -readonly [K in keyof T]: T[K] extends TBoundResource<infer TArgs, infer TData, infer TError>
     ? TSuspenseResourceState<TArgs, TData, TError>
@@ -62,7 +62,7 @@ export interface TResourcesStateMethods {
 
 /** Fields shared by every aggregate state variant. */
 export interface TResourcesStateBase<TStates> extends TResourcesStateMethods {
-  /** The clutch state of every slot, unchanged — `useResource`'s shape. */
+  /** The SWR state of every slot, unchanged — `useResource`'s shape. */
   states: TStates;
 }
 
@@ -133,7 +133,7 @@ export type TResourcesStateOf<TStates, TData, TError>
     | TResourcesSuccessState<TStates, TData>;
 
 /**
- * State returned by `useResources`: the per-slot clutch states plus an
+ * State returned by `useResources`: the per-slot SWR states plus an
  * aggregate. `status` is the first that matches: `idle` (every slot is
  * `SKIP`), `pending` (some slot has a query in flight), `error` (some slot
  * failed), `success`.

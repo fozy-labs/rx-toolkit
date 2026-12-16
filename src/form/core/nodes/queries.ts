@@ -17,10 +17,10 @@ import type { Outcome } from "../runtime/guard";
 import type { NodeCore } from "./NodeCore";
 import type {
   IResource,
-  IResourceClutch,
-  TClutchWhenSettledOptions,
+  IResourceSwr,
   TKeyed,
-  TResourceClutchState,
+  TResourceSwrState,
+  TSwrWhenSettledOptions,
 } from "@/query/types";
 import type { ReadonlySignal } from "@/signals/types";
 import type { Subscriber, Subscription } from "rxjs";
@@ -87,8 +87,8 @@ export function createQueries(
 // ==================== Query node ====================
 
 type AnyResource = IResource<unknown, unknown, unknown>;
-type AnyClutch = IResourceClutch<unknown, unknown, unknown>;
-type AnyState = TResourceClutchState<unknown, unknown, unknown>;
+type AnySwr = IResourceSwr<unknown, unknown, unknown>;
+type AnyState = TResourceSwrState<unknown, unknown, unknown>;
 
 /** What a truthy key binds: the resource and its keyed args. */
 interface Target {
@@ -100,7 +100,7 @@ interface QueryParts {
   readonly node: {
     readonly state$: ReadonlySignal<AnyState>;
     readonly isDebouncing$: ReadonlySignal<boolean>;
-    readonly whenSettled: (options?: TClutchWhenSettledOptions) => Promise<void>;
+    readonly whenSettled: (options?: TSwrWhenSettledOptions) => Promise<void>;
   };
   readonly view: { readonly isDebouncing$: ReadonlySignal<boolean> };
   /** The key run: its target, or the error it threw (then the query is skipped). */
@@ -110,7 +110,7 @@ interface QueryParts {
 
 const noop = () => {};
 
-/** Row 1 before the first truthy key: there is no clutch yet, so the methods do nothing. */
+/** Row 1 before the first truthy key: there is no SWR yet, so the methods do nothing. */
 const IDLE: AnyState = Object.freeze({ ...IDLE_ENTRY_STATE, retry: noop, invalidate: noop });
 
 const keyOf = (target: Target | null) => (target ? target.keyed.key : null);
@@ -121,20 +121,20 @@ const targetEquals = (a: Target | null, b: Target | null) =>
 const keyEquals = (a: Outcome<Target | null>, b: Outcome<Target | null>) =>
   a.ok && b.ok ? targetEquals(a.value, b.value) : !a.ok && !b.ok && Object.is(a.error, b.error);
 
-/** The Suspense rule of `ResourceClutch.whenSettled()`. */
+/** The Suspense rule of `ResourceSwr.whenSettled()`. */
 const isRenderable = (state: AnyState) => state.hasData || state.status === "error";
 
 function isBoundResource(value: unknown): value is { resource: AnyResource; args: unknown } {
   if (typeof value !== "object" || value === null) return false;
-  const bound = value as { kind?: unknown; resource?: { createClutch?: unknown } };
-  return bound.kind === "resource" && typeof bound.resource?.createClutch === "function";
+  const bound = value as { kind?: unknown; resource?: { createSwr?: unknown } };
+  return bound.kind === "resource" && typeof bound.resource?.createSwr === "function";
 }
 
 /**
- * One query node: a clutch, the args of its key and a `state$` over `Signal.from`. The first
- * consumer of `state$` activates the node: the key is subscribed, its args switch the clutch and
- * the clutch's `state$` is held. The last one deactivates it with `switch(SKIP)`, so a cold node
- * keeps no args and holds no entry. The clutch is created from the first bound resource.
+ * One query node: an SWR, the args of its key and a `state$` over `Signal.from`. The first
+ * consumer of `state$` activates the node: the key is subscribed, its args switch the SWR and
+ * the SWR's `state$` is held. The last one deactivates it with `switch(SKIP)`, so a cold node
+ * keeps no args and holds no entry. The SWR is created from the first bound resource.
  */
 function createQuery(owner: NodeCore, name: string, record: QueryRecord, ctx: object): QueryParts {
   const where = memberPath(owner.segments, `queries.${name}`);
@@ -142,10 +142,10 @@ function createQuery(owner: NodeCore, name: string, record: QueryRecord, ctx: ob
   const debounce = record.debounce;
 
   let resource: AnyResource | null = null;
-  let clutch: AnyClutch | null = null;
+  let swr: AnySwr | null = null;
   /**
-   * The key the clutch observes, applied in this hot period; `undefined` before the first one.
-   * `apply` sets it right before it switches the clutch, so it changes with `state$`.
+   * The key the SWR observes, applied in this hot period; `undefined` before the first one.
+   * `apply` sets it right before it switches the SWR, so it changes with `state$`.
    */
   let applied: string | null | undefined;
 
@@ -176,7 +176,7 @@ function createQuery(owner: NodeCore, name: string, record: QueryRecord, ctx: ob
 
   const activate = (subscriber: Subscriber<AnyState>) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let clutchSub: Subscription | undefined;
+    let swrSub: Subscription | undefined;
 
     const cancel = () => {
       if (timer === undefined) return;
@@ -184,9 +184,9 @@ function createQuery(owner: NodeCore, name: string, record: QueryRecord, ctx: ob
       timer = undefined;
     };
     const observe = () => {
-      if (clutchSub || !clutch) return;
+      if (swrSub || !swr) return;
       // Subscribing in the same tick holds the entry `switch` created.
-      clutchSub = clutch.state$.obs.subscribe({
+      swrSub = swr.state$.obs.subscribe({
         next: (state) => subscriber.next(state),
         error: (error: unknown) => subscriber.error(error),
       });
@@ -196,12 +196,12 @@ function createQuery(owner: NodeCore, name: string, record: QueryRecord, ctx: ob
       untracked(() => {
         cancel();
         applied = keyOf(target);
-        if (!target) return clutch?.switch(SKIP);
-        if (!clutch) {
-          clutch = target.resource.createClutch();
-          clutch.start();
+        if (!target) return swr?.switch(SKIP);
+        if (!swr) {
+          swr = target.resource.createSwr();
+          swr.start();
         }
-        clutch.switch(target.keyed);
+        swr.switch(target.keyed);
         observe();
       });
 
@@ -219,15 +219,15 @@ function createQuery(owner: NodeCore, name: string, record: QueryRecord, ctx: ob
       error: (error: unknown) => subscriber.error(error),
     });
 
-    if (clutch) observe();
+    if (swr) observe();
     else subscriber.next(IDLE);
 
     return () =>
       untracked(() => {
         keySub.unsubscribe();
         cancel();
-        clutchSub?.unsubscribe();
-        clutch?.switch(SKIP);
+        swrSub?.unsubscribe();
+        swr?.switch(SKIP);
         applied = undefined;
       });
   };
@@ -239,14 +239,14 @@ function createQuery(owner: NodeCore, name: string, record: QueryRecord, ctx: ob
     key: `${label}$`,
   });
 
-  // The mismatch of the key and the key the clutch observes. Without the option the key reaches
-  // the clutch in the same flush, so the node never debounces.
+  // The mismatch of the key and the key the SWR observes. Without the option the key reaches
+  // the SWR in the same flush, so the node never debounces.
   const isDebouncing$
     = debounce === null
       ? derived(`${label}.isDebouncing$`, () => false)
       : derived(`${label}.isDebouncing$`, () => {
         const key = keyOf(target$());
-        // Activates the node, and re-runs this when `apply` switches the clutch.
+        // Activates the node, and re-runs this when `apply` switches the SWR.
         state$();
         return key !== (applied ?? null);
       });
@@ -257,7 +257,7 @@ function createQuery(owner: NodeCore, name: string, record: QueryRecord, ctx: ob
   });
 
   // The node waits through its own signals, so it stays active while the promise waits.
-  const whenSettled = (options?: TClutchWhenSettledOptions): Promise<void> =>
+  const whenSettled = (options?: TSwrWhenSettledOptions): Promise<void> =>
     options?.waitForDone
       ? firstValueFrom(isPending$.obs.pipe(first((isPending) => !isPending))).then(noop)
       : firstValueFrom(state$.obs.pipe(first(isRenderable))).then(noop);

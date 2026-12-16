@@ -10,7 +10,7 @@ import type {
   TRetentionTime,
 } from "./common";
 import type { TInvalidateOnOptions } from "./invalidate-on";
-import type { TDataSlotCurrent, TDataSlotNone, TErrorSlot, TResourceClutchState } from "./state";
+import type { TDataSlotCurrent, TDataSlotNone, TErrorSlot, TResourceSwrState } from "./state";
 import type { TArgsOrVoidOrSkip, TResourceSnapshot } from "@/query";
 import type { ReadonlySignal, TBeforeDevtoolsPushFn } from "@/signals/types";
 import type { Observable } from "rxjs";
@@ -29,7 +29,9 @@ export interface IResource<TArgs, TData, TError = unknown> {
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): IQueryCacheEntry<TArgs, TData> | null;
   getEntry$(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): ReadonlySignal<IQueryCacheEntry<TArgs, TData> | null>;
   getEntries(): IterableIterator<IQueryCacheEntry<TArgs, TData>>;
-  createClutch(): IResourceClutch<TArgs, TData, TError>;
+  createSwr(): IResourceSwr<TArgs, TData, TError>;
+  /** @deprecated use `.createSwr()` instead */
+  createClutch(): IResourceSwr<TArgs, TData, TError>;
   serialize(args: TArgsOrKeyed<TArgs>): string;
   toKeyed(args: TArgsOrKeyed<TArgs>): TKeyed<TArgs>;
   getState(args: TArgsOrVoid<TArgs>): TResourceEntryState<TArgs, TData, TError>;
@@ -206,20 +208,20 @@ export type TResourceEntryState<TArgs, TData, TError = unknown>
     | TResourceEntrySuccessState<TArgs, TData>
     | TResourceEntryErrorState<TArgs, TData, TError>;
 
-// ==================== Resource Clutch Interface ====================
+// ==================== Resource SWR Interface ====================
 
-/** Options of {@link IResourceClutch.switch}. */
-export interface TClutchSwitchOptions {
+/** Options of {@link IResourceSwr.switch}. */
+export interface TSwrSwitchOptions {
   /**
-   * Report `pending` instead of `idle` while the clutch has not been started
+   * Report `pending` instead of `idle` while the SWR has not been started
    * yet and no entry exists. React hooks set the args during render and start
-   * the clutch in a layout effect; marking hides that gap.
+   * the SWR in a layout effect; marking hides that gap.
    */
   markPending?: boolean;
 }
 
-/** Options of {@link IResourceClutch.whenSettled}. */
-export interface TClutchWhenSettledOptions {
+/** Options of {@link IResourceSwr.whenSettled}. */
+export interface TSwrWhenSettledOptions {
   /**
    * Wait until no query is in flight (`!isPending`) instead of until there
    * is something to render: data on screen — previous, placeholder or the
@@ -229,22 +231,22 @@ export interface TClutchWhenSettledOptions {
   waitForDone?: boolean;
 }
 
-export interface IResourceClutch<TArgs, TData, TError = unknown> {
-  state$: ReadonlySignal<TResourceClutchState<TArgs, TData, TError>>;
+export interface IResourceSwr<TArgs, TData, TError = unknown> {
+  state$: ReadonlySignal<TResourceSwrState<TArgs, TData, TError>>;
   start(): void;
   /**
-   * Engage the clutch on another set of arguments (or disengage it with
+   * Engage the SWR on another set of arguments (or disengage it with
    * `SKIP`). The previous entry's data is kept as the SWR fallback while the
    * new one loads.
    */
-  switch(args: TArgsOrVoidOrSkip<TArgs>, options?: TClutchSwitchOptions): void;
+  switch(args: TArgsOrVoidOrSkip<TArgs>, options?: TSwrSwitchOptions): void;
   /**
-   * Take over `source`'s data as this clutch's SWR fallback — what `switch`
-   * keeps from the previous args on a single clutch, for consumers that
-   * replace the clutch instead (one clutch per args). Reads `source` once; it
+   * Take over `source`'s data as this SWR's stale fallback — what `switch`
+   * keeps from the previous args on a single SWR, for consumers that
+   * replace the SWR instead (one SWR per args). Reads `source` once; it
    * is not kept.
    */
-  adoptPrevious(source: IResourceClutch<TArgs, TData, TError>): void;
+  adoptPrevious(source: IResourceSwr<TArgs, TData, TError>): void;
   retry(): void;
   /**
    * Re-query the current args and clear the failure. With a run in flight,
@@ -253,7 +255,7 @@ export interface IResourceClutch<TArgs, TData, TError = unknown> {
    */
   invalidate(opts?: TInvalidateOptions): void;
   /**
-   * Promise resolving once the clutch has something to render: any data
+   * Promise resolving once the SWR has something to render: any data
    * became available (`hasData` — fresh, previous or placeholder) or the
    * query failed with nothing to show (`status === "error"`). With
    * `waitForDone` — once no query is in flight. Never rejects. Used by the
@@ -261,9 +263,16 @@ export interface IResourceClutch<TArgs, TData, TError = unknown> {
    * while waiting. Resolving with data or a failure defers eviction for
    * 5 s, even if the state was already renderable at the time of the call.
    */
-  whenSettled(options?: TClutchWhenSettledOptions): Promise<void>;
+  whenSettled(options?: TSwrWhenSettledOptions): Promise<void>;
   get args(): TArgs | null;
 }
+
+/** @deprecated use {@link TSwrSwitchOptions} instead */
+export type TClutchSwitchOptions = TSwrSwitchOptions;
+/** @deprecated use {@link TSwrWhenSettledOptions} instead */
+export type TClutchWhenSettledOptions = TSwrWhenSettledOptions;
+/** @deprecated use {@link IResourceSwr} instead */
+export type IResourceClutch<TArgs, TData, TError = unknown> = IResourceSwr<TArgs, TData, TError>;
 
 // ==================== Query Function ====================
 
@@ -306,7 +315,7 @@ export interface IResourceConfig<TArgs, TData> {
    * Called once per argument key: a retry or an invalidation of the same
    * arguments reuses the first result, and a cache hit never calls it at all.
    * `previous` is the SWR fallback at that moment (the data of the arguments
-   * the clutch observed before, with those arguments), snapshotted together
+   * the SWR observed before, with those arguments), snapshotted together
    * with the result — a background update of the previous entry does not
    * recompute it.
    *

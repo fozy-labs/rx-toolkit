@@ -15,15 +15,15 @@ import type {
   TCommandOptions,
   TInfiniteResourceState,
   TProjectionResourceOptions,
-  TResourceClutchState,
   TResourceOptions,
+  TResourceSwrState,
   TSuspenseResourceState,
   TTriggerPromise,
 } from "@/query/types";
 
 /** Resource augmentation shape produced by ReactHooksPlugin. */
 type ReactHooksResourceShape<TArgs, TData, TError> = {
-  useResource: (args: TArgsOrVoidOrSkip<TArgs>) => TResourceClutchState<TArgs, TData, TError>;
+  useResource: (args: TArgsOrVoidOrSkip<TArgs>) => TResourceSwrState<TArgs, TData, TError>;
   useSuspenseResource: (args: TArgsOrVoid<TArgs>) => TSuspenseResourceState<TArgs, TData, TError>;
 };
 

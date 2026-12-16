@@ -4,7 +4,7 @@ import { createApi } from "@/query/api/createApi";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
 import type {
     TCommandClutchState,
-    TResourceClutchState,
+    TResourceSwrState,
     TResourceEntryState,
     TSuspenseResourceState,
 } from "@/query/types";
@@ -23,11 +23,11 @@ type TError = { code: number };
 // The states are discriminated unions: these tests only exercise compile-time
 // narrowing, so the `if` branches never need to run.
 
-// ==================== Resource clutch state ====================
+// ==================== Resource SWR state ====================
 
-describe("state narrowing — resource clutch state, by status", () => {
+describe("state narrowing — resource SWR state, by status", () => {
     it('status === "idle" ⇒ nothing to show, no args, no error', () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.status === "idle") {
             assertType<IsExact<typeof state.dataSource, "none">>(true as const);
@@ -42,7 +42,7 @@ describe("state narrowing — resource clutch state, by status", () => {
     });
 
     it('status === "success" ⇒ current data, no error', () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.status === "success") {
             assertType<IsExact<typeof state.dataSource, "current">>(true as const);
@@ -56,7 +56,7 @@ describe("state narrowing — resource clutch state, by status", () => {
     });
 
     it('status === "error" ⇒ hasError, error: TError, any dataSource (rows 7, 8, 9, 13)', () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.status === "error") {
             assertType<IsExact<typeof state.error, TError>>(true as const);
@@ -70,7 +70,7 @@ describe("state narrowing — resource clutch state, by status", () => {
     });
 
     it('status === "pending" ⇒ isPending, error: the retried failure or null', () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.status === "pending") {
             assertType<IsExact<typeof state.isPending, true>>(true as const);
@@ -84,9 +84,9 @@ describe("state narrowing — resource clutch state, by status", () => {
     });
 });
 
-describe("state narrowing — resource clutch state, by dataSource", () => {
+describe("state narrowing — resource SWR state, by dataSource", () => {
     it('dataSource === "none" ⇒ data: null, dataArgs: null, hasData: false', () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.dataSource === "none") {
             assertType<IsExact<typeof state.data, null>>(true as const);
@@ -97,7 +97,7 @@ describe("state narrowing — resource clutch state, by dataSource", () => {
     });
 
     it('dataSource === "placeholder" ⇒ data: TData, dataArgs: null', () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.dataSource === "placeholder") {
             assertType<IsExact<typeof state.data, TData>>(true as const);
@@ -108,7 +108,7 @@ describe("state narrowing — resource clutch state, by dataSource", () => {
     });
 
     it('dataSource === "previous" ⇒ data: TData, dataArgs: the previous args', () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.dataSource === "previous") {
             assertType<IsExact<typeof state.data, TData>>(true as const);
@@ -118,7 +118,7 @@ describe("state narrowing — resource clutch state, by dataSource", () => {
     });
 
     it('dataSource === "current" ⇒ data: TData, dataArgs: the observed args', () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.dataSource === "current") {
             assertType<IsExact<typeof state.data, TData>>(true as const);
@@ -128,9 +128,9 @@ describe("state narrowing — resource clutch state, by dataSource", () => {
     });
 });
 
-describe("state narrowing — resource clutch state, by flag", () => {
+describe("state narrowing — resource SWR state, by flag", () => {
     it("hasData ⇒ data: TData; otherwise nothing to show", () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.hasData) {
             assertType<IsExact<typeof state.data, TData>>(true as const);
@@ -142,7 +142,7 @@ describe("state narrowing — resource clutch state, by flag", () => {
     });
 
     it("hasError ⇒ error: TError; otherwise error: null", () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.hasError) {
             assertType<IsExact<typeof state.error, TError>>(true as const);
@@ -152,7 +152,7 @@ describe("state narrowing — resource clutch state, by flag", () => {
     });
 
     it("the three loading flags each pin a dataSource and imply isPending", () => {
-        const state = {} as TResourceClutchState<TArgs, TData, TError>;
+        const state = {} as TResourceSwrState<TArgs, TData, TError>;
 
         if (state.isInitialLoading) {
             assertType<IsExact<typeof state.status, "pending">>(true as const);
@@ -181,7 +181,7 @@ describe("state narrowing — resource clutch state, by flag", () => {
     });
 
     it("keeps the wide field types on the unnarrowed union", () => {
-        type State = TResourceClutchState<TArgs, TData, TError>;
+        type State = TResourceSwrState<TArgs, TData, TError>;
 
         assertType<IsExact<State["status"], "idle" | "pending" | "success" | "error">>(true as const);
         assertType<IsExact<State["dataSource"], "none" | "placeholder" | "previous" | "current">>(true as const);
@@ -198,7 +198,7 @@ describe("state narrowing — resource clutch state, by flag", () => {
     });
 
     it("defaults TError to unknown", () => {
-        const state = {} as TResourceClutchState<TArgs, TData>;
+        const state = {} as TResourceSwrState<TArgs, TData>;
 
         if (state.hasError) {
             assertType<IsExact<typeof state.error, unknown>>(true as const);
@@ -280,26 +280,26 @@ describe("state narrowing — resource entry state", () => {
         }
     });
 
-    it("is the methodless none | current subset of the clutch state", () => {
-        type ClutchState = TResourceClutchState<TArgs, TData, TError>;
+    it("is the methodless none | current subset of the SWR state", () => {
+        type SwrState = TResourceSwrState<TArgs, TData, TError>;
         type EntryState = TResourceEntryState<TArgs, TData, TError>;
 
-        /** The clutch rows a single cache entry can reach, methods stripped. */
-        type TStrippedClutchState = TDistributiveOmit<
-            Extract<ClutchState, { dataSource: "none" | "current" }>,
+        /** The SWR rows a single cache entry can reach, methods stripped. */
+        type TStrippedSwrState = TDistributiveOmit<
+            Extract<SwrState, { dataSource: "none" | "current" }>,
             "retry" | "invalidate"
         >;
 
-        const stripped = {} as TStrippedClutchState;
+        const stripped = {} as TStrippedSwrState;
         const entry = {} as EntryState;
 
         // Structural equivalence, checked in both directions.
-        const fromClutch: EntryState = stripped;
-        const toClutch: TStrippedClutchState = entry;
-        assertType<EntryState>(fromClutch);
-        assertType<TStrippedClutchState>(toClutch);
+        const fromSwr: EntryState = stripped;
+        const toSwr: TStrippedSwrState = entry;
+        assertType<EntryState>(fromSwr);
+        assertType<TStrippedSwrState>(toSwr);
 
-        // No methods: the clutch's own members are absent from every variant.
+        // No methods: the SWR's own members are absent from every variant.
         assertType<IsExact<Extract<keyof EntryState, "retry" | "invalidate">, never>>(true as const);
     });
 });

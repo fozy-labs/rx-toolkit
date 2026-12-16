@@ -10,21 +10,21 @@ import { buildEntryState, buildPendingEntryState, IDLE_ENTRY_STATE } from "./ent
 import type { QueryCacheEntry } from "../cache/QueryCacheEntry";
 import type Resource from "./Resource";
 import type {
-  IResourceClutch,
+  IResourceSwr,
   TArgsOrKeyed,
   TArgsOrVoidOrSkip,
-  TClutchSwitchOptions,
-  TClutchWhenSettledOptions,
   TInvalidateOptions,
   TKeyed,
   TQueryEntryPendingState,
   TQueryEntryState,
-  TResourceClutchState,
   TResourceEntryState,
+  TResourceSwrState,
+  TSwrSwitchOptions,
+  TSwrWhenSettledOptions,
 } from "@/query/types";
 import type { ReadonlySignal } from "@/signals";
 
-// ==================== ResourceClutch ====================
+// ==================== ResourceSwr ====================
 
 interface Tracking<TArgs, TData> {
   keyed: TKeyed<TArgs>;
@@ -66,12 +66,12 @@ function hasSettledData<TArgs, TData>(entry$: ReadonlySignal<QueryCacheEntry<TAr
  * nothing to show. Only rows 1, 2 and 10 are unsettled: a switching or
  * invalidating load is `pending`, but it has data and must not re-suspend.
  */
-function isRenderable(state: TResourceClutchState<unknown, unknown, unknown>): boolean {
+function isRenderable(state: TResourceSwrState<unknown, unknown, unknown>): boolean {
   return state.hasData || state.status === "error";
 }
 
 /**
- * How long {@link ResourceClutch.whenSettled} keeps the entry after a settle on
+ * How long {@link ResourceSwr.whenSettled} keeps the entry after a settle on
  * data or a failure. React commits the render it wakes within a few hundred
  * ms (its fallback throttle is 300 ms), may replay a render that threw, and
  * gives no sign of a render it discards, so this bounds all of them: a
@@ -81,31 +81,31 @@ function isRenderable(state: TResourceClutchState<unknown, unknown, unknown>): b
 const SETTLED_KEEP_MS = 5_000;
 
 /** The `waitForDone` rule: no query is in flight — `idle`, `success` or `error`. */
-function isDone(state: TResourceClutchState<unknown, unknown, unknown>): boolean {
+function isDone(state: TResourceSwrState<unknown, unknown, unknown>): boolean {
   return !state.isPending;
 }
 
 /**
  * Reactive observer for a {@link Resource} with SWR behaviour.
  *
- * The clutch tracks a single cache entry at a time, deriving a flat
- * {@link TResourceClutchState} signal — one of the fourteen rows of the state
+ * The SWR tracks a single cache entry at a time, deriving a flat
+ * {@link TResourceSwrState} signal — one of the fourteen rows of the state
  * matrix. `status` says only whether a query is in flight and how the last one
  * settled; what is on screen meanwhile is told by `dataSource`, which the
- * clutch (not the cache entry) owns: when the arguments change via
- * {@link ResourceClutch.switch}, the previous entry's data is preserved as
+ * SWR (not the cache entry) owns: when the arguments change via
+ * {@link ResourceSwr.switch}, the previous entry's data is preserved as
  * stale fallback (SWR), and the resource's `placeholderData` option can put
  * synthesized data in front of it.
  *
  * @template TArgs - Query argument type.
  * @template TData - Query return data type.
  */
-export class ResourceClutch<TArgs, TData, TError = unknown> implements IResourceClutch<TArgs, TData, TError> {
+export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr<TArgs, TData, TError> {
   private readonly _resource;
 
   private readonly _tracking$ = Signal.state<Tracking<TArgs, TData> | null>(null, { isDisabled: true });
 
-  readonly state$ = Signal.compute<TResourceClutchState<TArgs, TData, TError>>(() => this._deriveState(true), {
+  readonly state$ = Signal.compute<TResourceSwrState<TArgs, TData, TError>>(() => this._deriveState(true), {
     isDisabled: true,
   });
 
@@ -114,7 +114,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
    * entry as it is. The server renders this — nothing there ever holds —
    * so a hydration render must render it too, or it would not match.
    */
-  readonly _serverState$ = Signal.compute<TResourceClutchState<TArgs, TData, TError>>(
+  readonly _serverState$ = Signal.compute<TResourceSwrState<TArgs, TData, TError>>(
     () => this._deriveState(false),
     { isDisabled: true },
   );
@@ -152,14 +152,14 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
     return this._tracking$.peek()?.keyed.value ?? null;
   }
 
-  // ==================== Public API (IResourceClutch) ====================
+  // ==================== Public API (IResourceSwr) ====================
 
   /**
    * Start observing with the args previously supplied to
-   * {@link ResourceClutch.switch}, and trigger the query for them. A no-op
+   * {@link ResourceSwr.switch}, and trigger the query for them. A no-op
    * beyond flipping the started flag when no args have been set yet (or after
    * `SKIP`); the query then starts from the next
-   * {@link ResourceClutch.switch}.
+   * {@link ResourceSwr.switch}.
    */
   start(): void {
     this._isStarted = true;
@@ -174,22 +174,22 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
   }
 
   /**
-   * Engage the clutch on the given args. Before {@link start} this only
-   * records them; once the clutch is started, changing the args also triggers
-   * the query for them. `SKIP` disengages the clutch: it clears the
+   * Engage the SWR on the given args. Before {@link start} this only
+   * records them; once the SWR is started, changing the args also triggers
+   * the query for them. `SKIP` disengages the SWR: it clears the
    * observation and drops back to `idle` (row 1).
    *
-   * `options.markPending` (default `false`) makes an unstarted clutch report
+   * `options.markPending` (default `false`) makes an unstarted SWR report
    * `pending` rather than `idle` while no cache entry exists yet: the React
-   * hooks create a clutch during render but only start it in a layout effect,
+   * hooks create an SWR during render but only start it in a layout effect,
    * and marking hides that gap.
    */
-  switch(args: TArgsOrVoidOrSkip<TArgs>, options?: TClutchSwitchOptions): void {
+  switch(args: TArgsOrVoidOrSkip<TArgs>, options?: TSwrSwitchOptions): void {
     this._isMarked = options?.markPending ?? false;
     const tracking = this._tracking$.peek();
 
     if (args === SKIP) {
-      // With or without tracked args: a clutch that only adopted previous
+      // With or without tracked args: an SWR that only adopted previous
       // data (see `adoptPrevious`) drops it all the same.
       this._releaseBridge();
       this._previous$ = null;
@@ -229,20 +229,20 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
   }
 
   /**
-   * Take over `source`'s data as this clutch's SWR fallback, exactly as
-   * {@link ResourceClutch.switch} would keep the previous entry when the args
-   * change on a single clutch: `source`'s current entry if it holds settled
+   * Take over `source`'s data as this SWR's stale fallback, exactly as
+   * {@link ResourceSwr.switch} would keep the previous entry when the args
+   * change on a single SWR: `source`'s current entry if it holds settled
    * data, else whatever `source` itself was falling back on.
    *
-   * For consumers that *replace* the clutch instead of mutating it — the
-   * React hooks create one clutch per args so render stays pure, and hand the
-   * stale data over from the last committed clutch to its successor.
+   * For consumers that *replace* the SWR instead of mutating it — the
+   * React hooks create one SWR per args so render stays pure, and hand the
+   * stale data over from the last committed SWR to its successor.
    *
-   * The placeholder memo is not carried over: it belongs to the clutch that
+   * The placeholder memo is not carried over: it belongs to the SWR that
    * computed it, and the successor recomputes it from the adopted fallback.
    */
-  adoptPrevious(source: IResourceClutch<TArgs, TData, TError>): void {
-    if (!(source instanceof ResourceClutch)) return;
+  adoptPrevious(source: IResourceSwr<TArgs, TData, TError>): void {
+    if (!(source instanceof ResourceSwr)) return;
 
     const tracking = source._tracking$.peek() as Tracking<TArgs, TData> | null;
 
@@ -269,13 +269,13 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
 
     // Rows 7, 8 and 13 are one and the same entry status (`error`): which
     // of them is on screen depends on previous / placeholder data, and both
-    // live in the clutch, invisible to the entry. The entry therefore has to
+    // live in the SWR, invisible to the entry. The entry therefore has to
     // accept `invalidate()` from `error` (edges 8 → 4 and 13 → 3), and only
-    // the clutch can reject row 7, where there is nothing to re-validate —
+    // the SWR can reject row 7, where there is nothing to re-validate —
     // `retry()` is the edge the matrix draws out of it.
     if (state.status === "error" && state.dataSource === "none") {
       console.warn(
-        "[ResourceClutch] invalidate() called with nothing on screen to re-validate: "
+        "[ResourceSwr] invalidate() called with nothing on screen to re-validate: "
         + "use retry() to re-run the failed query.",
       );
       return;
@@ -293,9 +293,9 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
   };
 
   /**
-   * Promise resolving once the clutch has something to render, or with
+   * Promise resolving once the SWR has something to render, or with
    * `waitForDone` once no query is in flight (see
-   * {@link IResourceClutch.whenSettled}).
+   * {@link IResourceSwr.whenSettled}).
    *
    * Consumed by `useSuspenseResource`: a suspended render aborts its effects,
    * so this wait holds the entry until the query settles. It never rejects;
@@ -310,7 +310,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
    * The wait holds the entry while pending. Resolving with data or a
    * failure defers eviction for 5 s, including when already renderable.
    */
-  whenSettled(options?: TClutchWhenSettledOptions): Promise<void> {
+  whenSettled(options?: TSwrWhenSettledOptions): Promise<void> {
     const mode = options?.waitForDone ? "done" : "renderable";
     const isReady = mode === "done" ? isDone : isRenderable;
     const cached = this._whenSettled[mode];
@@ -319,7 +319,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
       return cached;
     }
 
-    const keep = (state: TResourceClutchState<unknown, unknown, unknown>): void => {
+    const keep = (state: TResourceSwrState<unknown, unknown, unknown>): void => {
       if (isRenderable(state)) this._keepSettled();
     };
     const state = this.state$.peek();
@@ -328,7 +328,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
       return Promise.resolve();
     }
 
-    // Never rejects: a settle resolves it; teardown (clutch disposed before
+    // Never rejects: a settle resolves it; teardown (SWR disposed before
     // settling — the source completes → EmptyError) merely clears the cache so a
     // later loading phase can suspend again. The instance is cached so repeated
     // renders throw the same promise.
@@ -344,7 +344,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
   // ==================== Private ====================
 
   /** @param onHold - Show what the entry shows once held (see {@link state$}). */
-  private _deriveState(onHold: boolean): TResourceClutchState<TArgs, TData, TError> {
+  private _deriveState(onHold: boolean): TResourceSwrState<TArgs, TData, TError> {
     const tracking = this._tracking$();
     if (!tracking) return this._idleState;
 
@@ -355,7 +355,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
         // Entry creation has side effects (creates a cache entry + starts a
         // fetch), so it cannot run synchronously inside this computed. Defer it —
         // but on the microtask re-check that `tracking` is still the live one:
-        // args may have advanced, or the clutch may have been stopped/cleared,
+        // args may have advanced, or the SWR may have been stopped/cleared,
         // within the same tick. Creating the captured key then would spawn a
         // phantom cache entry + fetch for args nobody tracks anymore.
         //
@@ -394,9 +394,9 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
 
   /**
    * Create the entry behind `keyed` — or find the existing one — for the
-   * started clutch. A brand-new entry gets a bridging hold, released on the
+   * started SWR. A brand-new entry gets a bridging hold, released on the
    * next macrotask: an entry nobody ever held never arms its retention timer,
-   * so an unobserved clutch would otherwise leave entries that never expire.
+   * so an unobserved SWR would otherwise leave entries that never expire.
    * The release is a macrotask rather than synchronous so the subscription a
    * committed render is about to make — the React hooks' layout-effect
    * `start()` precedes the passive-effect subscription, and React posts that
@@ -440,9 +440,9 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
   private _deriveNotIdleState(
     keyed: TKeyed<TArgs>,
     entryState: TQueryEntryState<TArgs, TData>,
-  ): TResourceClutchState<TArgs, TData, TError> {
+  ): TResourceSwrState<TArgs, TData, TError> {
     // Rows whose data comes from the entry itself are the entry rows, shared
-    // with `Resource.getState`; the clutch only adds its methods. Rows that
+    // with `Resource.getState`; the SWR only adds its methods. Rows that
     // show what the entry does not have — a placeholder, or the previous
     // args' data — are built here, in display priority.
     switch (entryState.payload.status) {
@@ -453,7 +453,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
 
       case "success": {
         // Row 5. Fresh data of the observed args outranks everything the
-        // clutch held for them: the SWR fallback and the placeholder memo
+        // SWR held for them: the SWR fallback and the placeholder memo
         // have done their job and are dropped.
         this._previous$ = null;
         this._placeholder = null;
@@ -462,7 +462,7 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
       }
 
       case "error": {
-        // Rows 13 / 8 / 7 — the entry holds nothing, so whatever the clutch
+        // Rows 13 / 8 / 7 — the entry holds nothing, so whatever the SWR
         // can still show stays on screen. An entry `error` always carries
         // its failure; the cast is sound per the mapError contract.
         const errorSlot = { hasError: true, error: entryState.payload.error as TError } as const;
@@ -512,8 +512,8 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
     }
   }
 
-  /** An entry row as a clutch row: the same fields plus the state methods. */
-  private _withMethods(state: TResourceEntryState<TArgs, TData, TError>): TResourceClutchState<TArgs, TData, TError> {
+  /** An entry row as an SWR row: the same fields plus the state methods. */
+  private _withMethods(state: TResourceEntryState<TArgs, TData, TError>): TResourceSwrState<TArgs, TData, TError> {
     return { ...state, ...this._methods };
   }
 
@@ -561,14 +561,14 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
    * The in-flight state for `keyed`: a placeholder when the resource
    * synthesizes one (rows 3 / 14), else the previous args' data (rows 4 / 11),
    * else nothing (rows 2 / 10). `entryState` is the entry's pending state,
-   * or `null` before the entry exists — a started (or marked) clutch is
+   * or `null` before the entry exists — a started (or marked) SWR is
    * already loading, and the entry it is about to create starts without a
    * failure.
    */
   private _createLoadingState(
     keyed: TKeyed<TArgs>,
     entryState: TQueryEntryPendingState<TArgs>["payload"] | null,
-  ): TResourceClutchState<TArgs, TData, TError> {
+  ): TResourceSwrState<TArgs, TData, TError> {
     const error = entryState?.error ?? null;
     const placeholder = this._placeholderFor(keyed);
 
@@ -622,8 +622,8 @@ export class ResourceClutch<TArgs, TData, TError = unknown> implements IResource
     invalidate: this.invalidate,
   };
 
-  /** Row 1 — the clutch observes nothing. */
-  private _idleState: TResourceClutchState<TArgs, TData, TError> = {
+  /** Row 1 — the SWR observes nothing. */
+  private _idleState: TResourceSwrState<TArgs, TData, TError> = {
     ...IDLE_ENTRY_STATE,
     ...this._methods,
   };

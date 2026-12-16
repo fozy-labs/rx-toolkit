@@ -4,7 +4,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createApi } from "@/query/api/createApi";
 import { SKIP } from "@/query/constants";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
-import type { IResource, TResourceClutchIdleState, TResourceClutchState, TResourcesState } from "@/query/types";
+import type { IResource, TResourceSwrIdleState, TResourceSwrState, TResourcesState } from "@/query/types";
 
 import { flushMicrotasks } from "../../__tests__/helpers/async-helpers";
 
@@ -185,7 +185,7 @@ describe("useResources — record", () => {
         expect(result.current.data).toEqual({ left: { id: 3, name: "Cy" }, right: { id: 3, name: "Cy" } });
     });
 
-    it("a custom serializeArgs key never merges a new slot into another slot's new clutch", async () => {
+    it("a custom serializeArgs key never merges a new slot into another slot's new SWR", async () => {
         const api = createApi({ plugins: [reactHooksPlugin()] });
         const resource = api.createResource<{ k: string }, string>({
             queryFn: ({ k }) => Promise.resolve(k),
@@ -286,7 +286,7 @@ describe("useResources — array", () => {
         expect(result.current.data!.map((user) => user.name)).toEqual(["b", "a"]);
     });
 
-    it("slots with the same resource and args share one clutch", async () => {
+    it("slots with the same resource and args share one SWR", async () => {
         const { users } = setup();
         const { result } = renderHook(() =>
             useResources([users.resource.bind({ id: 1 }), users.resource.bind({ id: 1 })]),
@@ -522,8 +522,8 @@ describe("useResources — types", () => {
             });
         }
 
-        expectTypeOf<TState["states"]["user"]>().toEqualTypeOf<TResourceClutchState<{ id: number }, TUser, Error>>();
-        expectTypeOf<TState["states"]["list"]>().toEqualTypeOf<TResourceClutchState<void, string, unknown>>();
+        expectTypeOf<TState["states"]["user"]>().toEqualTypeOf<TResourceSwrState<{ id: number }, TUser, Error>>();
+        expectTypeOf<TState["states"]["list"]>().toEqualTypeOf<TResourceSwrState<void, string, unknown>>();
         expectTypeOf<Extract<TState, { hasData: true }>["data"]>().toEqualTypeOf<{
             user: TUser;
             stats: TStats | null;
@@ -533,11 +533,11 @@ describe("useResources — types", () => {
         expectTypeOf<TState["status"]>().toEqualTypeOf<"idle" | "pending" | "error" | "success">();
     });
 
-    it("SKIP alone maps to the idle clutch state", () => {
+    it("SKIP alone maps to the idle SWR state", () => {
         function useSkipped() {
             return useResources({ off: SKIP });
         }
-        expectTypeOf<ReturnType<typeof useSkipped>["states"]["off"]>().toEqualTypeOf<TResourceClutchIdleState>();
+        expectTypeOf<ReturnType<typeof useSkipped>["states"]["off"]>().toEqualTypeOf<TResourceSwrIdleState>();
     });
 
     it("a dynamic array stays an array, a literal tuple stays a tuple", () => {
@@ -553,7 +553,7 @@ describe("useResources — types", () => {
             [TUser, TStats]
         >();
         expectTypeOf<ReturnType<typeof useTuple>["states"][1]>().toEqualTypeOf<
-            TResourceClutchState<{ id: number }, TStats, unknown>
+            TResourceSwrState<{ id: number }, TStats, unknown>
         >();
     });
 

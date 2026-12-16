@@ -7,7 +7,7 @@ import type { QueryCacheEntry } from "@/query/core/cache/QueryCacheEntry";
 import { CacheEntryRemovedError } from "@/query/core/errors";
 import { pendingEntryPayload } from "@/query/core/machine/machine-helpers";
 import Resource from "@/query/core/resource/Resource";
-import { ResourceClutch } from "@/query/core/resource/ResourceClutch";
+import { ResourceSwr } from "@/query/core/resource/ResourceSwr";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type {
     IResourceConfig,
@@ -405,7 +405,7 @@ describe("Resource.invalidate — lazy on an entry nobody holds", () => {
         subscription.unsubscribe();
     });
 
-    it("a clutch subscribed to the marked entry sees data with isInvalidating, then the fresh result", async () => {
+    it("an SWR subscribed to the marked entry sees data with isInvalidating, then the fresh result", async () => {
         let call = 0;
         const { resource, queryFn, entry } = await createSettled(vi.fn(async () => `data-${++call}`));
         resource.invalidate(1);
@@ -413,12 +413,12 @@ describe("Resource.invalidate — lazy on an entry nobody holds", () => {
         expect(queryFn).toHaveBeenCalledTimes(1);
         expect(entry.isInvalidated).toBe(true);
 
-        const clutch = new ResourceClutch<number, string>(resource);
-        clutch.switch(1);
-        clutch.start();
+        const swr = new ResourceSwr<number, string>(resource);
+        swr.switch(1);
+        swr.start();
 
         const seen: Array<{ status: string; isInvalidating: boolean; data: string | null }> = [];
-        const subscription = clutch.state$.obs.subscribe((state) =>
+        const subscription = swr.state$.obs.subscribe((state) =>
             seen.push({ status: state.status, isInvalidating: state.isInvalidating, data: state.data }),
         );
 
@@ -637,32 +637,32 @@ describe("Resource — invalidateInFlight", () => {
         expect(trail.resource.getEntry(1)!.isInvalidated).toBe(false);
     });
 
-    it("clutch.invalidate(opts) forwards the parameter to the entry", () => {
+    it("SWR.invalidate(opts) forwards the parameter to the entry", () => {
         const { resource, runs } = createControlled();
-        const clutch = new ResourceClutch<number, string>(resource);
-        clutch.switch(1);
-        clutch.start();
-        const subscription = clutch.state$.obs.subscribe();
+        const swr = new ResourceSwr<number, string>(resource);
+        swr.switch(1);
+        swr.start();
+        const subscription = swr.state$.obs.subscribe();
         expect(runs).toHaveLength(1);
 
-        clutch.invalidate({ inFlight: "trail" });
+        swr.invalidate({ inFlight: "trail" });
         expect(runs).toHaveLength(1);
         expect(resource.getEntry(1)!.isInvalidated).toBe(true);
 
-        clutch.invalidate();
+        swr.invalidate();
         expect(runs).toHaveLength(2);
         expect(runs[0]!.signal.aborted).toBe(true);
         subscription.unsubscribe();
     });
 
-    it("the clutch state's invalidate(opts) does the same", () => {
+    it("the SWR state's invalidate(opts) does the same", () => {
         const { resource, runs } = createControlled();
-        const clutch = new ResourceClutch<number, string>(resource);
-        clutch.switch(1);
-        clutch.start();
-        const subscription = clutch.state$.obs.subscribe();
+        const swr = new ResourceSwr<number, string>(resource);
+        swr.switch(1);
+        swr.start();
+        const subscription = swr.state$.obs.subscribe();
 
-        clutch.state$.peek().invalidate({ inFlight: "trail" });
+        swr.state$.peek().invalidate({ inFlight: "trail" });
         expect(runs).toHaveLength(1);
         expect(resource.getEntry(1)!.isInvalidated).toBe(true);
         subscription.unsubscribe();
@@ -1060,15 +1060,15 @@ describe("Resource — invalidateInFlight", () => {
             expect(join.runs[0]!.signal.aborted).toBe(true);
         });
 
-        it("clutch.invalidate({ inFlight: 'join' }) leaves the run in flight alone", () => {
+        it("SWR.invalidate({ inFlight: 'join' }) leaves the run in flight alone", () => {
             const { resource, runs } = createControlled();
-            const clutch = new ResourceClutch<number, string>(resource);
-            clutch.switch(1);
-            clutch.start();
-            const subscription = clutch.state$.obs.subscribe();
+            const swr = new ResourceSwr<number, string>(resource);
+            swr.switch(1);
+            swr.start();
+            const subscription = swr.state$.obs.subscribe();
 
-            clutch.invalidate({ inFlight: "join" });
-            clutch.state$.peek().invalidate({ inFlight: "join" });
+            swr.invalidate({ inFlight: "join" });
+            swr.state$.peek().invalidate({ inFlight: "join" });
 
             expect(runs).toHaveLength(1);
             expect(runs[0]!.signal.aborted).toBe(false);
@@ -1732,21 +1732,29 @@ describe("Resource.reset", () => {
     });
 });
 
-// ==================== createClutch ====================
+// ==================== createSwr ====================
 
-describe("Resource.createClutch", () => {
-    it("returns a ResourceClutch instance", () => {
+describe("Resource.createSwr", () => {
+    it("returns a ResourceSwr instance", () => {
         const resource = createResource<number, string>({
             queryFn: async () => "data",
         });
 
-        const clutch = resource.createClutch();
-        expect(clutch).toBeDefined();
-        expect(typeof clutch.start).toBe("function");
-        expect(typeof clutch.switch).toBe("function");
-        expect(typeof clutch.retry).toBe("function");
-        expect(typeof clutch.invalidate).toBe("function");
-        expect(typeof clutch.state$).toBe("function");
+        const swr = resource.createSwr();
+        expect(swr).toBeDefined();
+        expect(typeof swr.start).toBe("function");
+        expect(typeof swr.switch).toBe("function");
+        expect(typeof swr.retry).toBe("function");
+        expect(typeof swr.invalidate).toBe("function");
+        expect(typeof swr.state$).toBe("function");
+    });
+
+    it("the deprecated createClutch() still returns a ResourceSwr", () => {
+        const resource = createResource<number, string>({
+            queryFn: async () => "data",
+        });
+
+        expect(resource.createClutch()).toBeInstanceOf(ResourceSwr);
     });
 });
 
@@ -4081,7 +4089,7 @@ describe("QueryCacheEntry.whenLoaded / whenFetched", () => {
 
 // ==================== getState (entry-state matrix) ====================
 //
-// `resource.getState(args)` is the clutch state of a single cache entry: the
+// `resource.getState(args)` is the SWR state of a single cache entry: the
 // same fields and flags, `dataSource` narrowed to `none | current` (one entry
 // has neither previous nor placeholder data) and no methods. Its matrix rows
 // are 1, 2, 5, 6, 7, 9, 10 and 12 — one test each, asserting the whole shape.
@@ -4347,7 +4355,7 @@ describe("Resource.getState — entry-state matrix", () => {
         expect(state.error).toBe(failure);
     });
 
-    it("never reports a placeholder: the option belongs to the clutch, not to an entry", async () => {
+    it("never reports a placeholder: the option belongs to the SWR, not to an entry", async () => {
         const placeholderData = vi.fn(() => ({ data: "placeholder" }));
         const failure = new Error("boom");
         let callCount = 0;

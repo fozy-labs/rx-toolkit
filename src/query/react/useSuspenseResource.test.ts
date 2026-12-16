@@ -322,7 +322,7 @@ describe("useSuspenseResource", () => {
         });
 
         expect(screen.getByTestId("name").textContent).toBe("Grace");
-        // A render-phase mutation of a shared clutch makes this ping-pong between
+        // A render-phase mutation of a shared SWR makes this ping-pong between
         // the transition lane (id=2) and the committed tree (id=1) instead.
         expect(renders).toBeLessThanOrEqual(4);
 
@@ -717,8 +717,8 @@ describe("useSuspenseResource — matrix order (hasData → error → suspend)",
         const { resource, calls } = createControlled();
 
         // Drive the shared cache entry into row 7 and then into row 10 from
-        // outside React: once the hook throws, its own clutch is gone.
-        const outside = resource.createClutch();
+        // outside React: once the hook throws, its own SWR is gone.
+        const outside = resource.createSwr();
         outside.switch({ id: 1 }, { markPending: true });
         outside.start();
         await settleCall(calls, 0, new Error("first"));
@@ -840,7 +840,7 @@ describe("useSuspenseResource — matrix order (hasData → error → suspend)",
             expect(call).toBe(1);
 
             // Same-DOM echo of the data mount (the first subscription
-            // re-derives the clutch state once); taken before the
+            // re-derives the SWR state once); taken before the
             // invalidation so the commits below are exactly row 6 and row 9.
             const echo = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
             expect(echo.withinDOM().queryByTestId("name")?.textContent).toBe("user-1");
@@ -954,18 +954,18 @@ describe("useSuspenseResource — matrix order (hasData → error → suspend)",
     });
 });
 
-describe("ResourceClutch.whenSettled", () => {
+describe("ResourceSwr.whenSettled", () => {
     it("resolves once data becomes available and is reusable afterwards", async () => {
         const d = defer<number>();
         const api = createApi();
         const resource = api.createResource<void, number>({ queryFn: () => d.promise });
 
-        const clutch = resource.createClutch();
-        clutch.switch(undefined, { markPending: true });
-        clutch.start();
+        const swr = resource.createSwr();
+        swr.switch(undefined, { markPending: true });
+        swr.start();
 
         let settled = false;
-        void clutch.whenSettled().then(() => {
+        void swr.whenSettled().then(() => {
             settled = true;
         });
 
@@ -978,7 +978,7 @@ describe("ResourceClutch.whenSettled", () => {
 
         expect(settled).toBe(true);
         // Already settled → resolves immediately on subsequent calls.
-        await expect(clutch.whenSettled()).resolves.toBeUndefined();
+        await expect(swr.whenSettled()).resolves.toBeUndefined();
     });
 
     it("resolves (does not reject) when the query fails", async () => {
@@ -986,11 +986,11 @@ describe("ResourceClutch.whenSettled", () => {
         const api = createApi();
         const resource = api.createResource<void, number>({ queryFn: () => d.promise });
 
-        const clutch = resource.createClutch();
-        clutch.switch(undefined, { markPending: true });
-        clutch.start();
+        const swr = resource.createSwr();
+        swr.switch(undefined, { markPending: true });
+        swr.start();
 
-        const settled = clutch.whenSettled();
+        const settled = swr.whenSettled();
 
         d.reject(new Error("boom"));
         await flushMicrotasks();

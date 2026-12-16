@@ -8,13 +8,13 @@ import { SKIP } from "../constants";
 
 import type {
   IResource,
-  IResourceClutch,
+  IResourceSwr,
   TArgsOrKeyed,
   TArgsOrVoidOrSkip,
   TInfiniteResourceState,
   TInvalidateOptions,
   TKeyed,
-  TResourceClutchState,
+  TResourceSwrState,
 } from "@/query/types";
 import type { StateSignal } from "@/signals";
 
@@ -23,21 +23,21 @@ import type { StateSignal } from "@/signals";
 interface TPage<TArgs, TData, TError> {
   /** Serialized page args — the page identity (deduplicates fetchNext calls). */
   key: string;
-  clutch: IResourceClutch<TArgs, TData, TError>;
-  /** Whether `clutch.start()` already ran (deferred to a layout effect for render-phase pages). */
+  swr: IResourceSwr<TArgs, TData, TError>;
+  /** Whether `swr.start()` already ran (deferred to a layout effect for render-phase pages). */
   isStarted: boolean;
 }
 
 /**
  * Mutable engine behind one `useInfiniteResource` call: the ordered page list
- * lives in a signal, each page is an ordinary resource clutch with fixed args,
+ * lives in a signal, each page is an ordinary resource SWR with fixed args,
  * and `pagesState$` derives the per-page states reactively — so the hook
  * subscribes once regardless of how many pages are loaded (the page count is
  * dynamic, which rules out calling `useResource` per page).
  *
  * The feed identity — the initial args — is fixed at construction; the hook
  * creates a new store when it changes. Render never mutates a store other
- * renders may observe (see `useResourceClutch` for why that matters), and the
+ * renders may observe (see `useResourceSwr` for why that matters), and the
  * page list only changes from event handlers (`fetchNext` / `reset`).
  */
 class InfiniteFeedStore<TArgs, TItem, TError> {
@@ -53,13 +53,13 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
   /** Flattened feed of the last {@link buildState} call (identity cache). */
   private _lastData: TItem[] | null = null;
 
-  readonly pagesState$ = Signal.compute<TResourceClutchState<TArgs, TItem[], TError>[]>(
-    () => this._pages$().map((page) => page.clutch.state$()),
+  readonly pagesState$ = Signal.compute<TResourceSwrState<TArgs, TItem[], TError>[]>(
+    () => this._pages$().map((page) => page.swr.state$()),
     { isDisabled: true },
   );
 
   /**
-   * The first page is created with its clutch set but not started;
+   * The first page is created with its SWR set but not started;
    * {@link start} picks it up after render.
    */
   constructor(resource: IResource<TArgs, TItem[], TError>, initialArgs: TArgsOrVoidOrSkip<TArgs>) {
@@ -86,7 +86,7 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
     for (const page of this._pages$.peek()) {
       if (!page.isStarted) {
         page.isStarted = true;
-        page.clutch.start();
+        page.swr.start();
       }
     }
   }
@@ -118,8 +118,8 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
       // `error` status — a failed first load (row 7) and a failed re-query
       // that kept its data (row 9) alike — and is a no-op otherwise
       // (double-click / StrictMode safe).
-      if (existing.clutch.state$.peek().status === "error") {
-        existing.clutch.retry();
+      if (existing.swr.state$.peek().status === "error") {
+        existing.swr.retry();
       }
       return;
     }
@@ -129,7 +129,7 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
     // can start immediately instead of waiting for the layout effect.
     if (this._isStarted) {
       page.isStarted = true;
-      page.clutch.start();
+      page.swr.start();
     }
     this._pages$.set([...pages, page]);
   };
@@ -137,23 +137,23 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
   /** See {@link TInfiniteResourceState.invalidate}. */
   invalidate = (opts?: TInvalidateOptions): void => {
     for (const page of this._pages$.peek()) {
-      const state = page.clutch.state$.peek();
+      const state = page.swr.state$.peek();
 
       // Row 1 (idle) — the page observes nothing yet.
       if (state.status === "idle") continue;
 
       // Row 7 — nothing on screen to re-check, only a failure to repeat
-      // (the clutch rejects `invalidate()` there).
+      // (the SWR rejects `invalidate()` there).
       if (state.status === "error" && !state.hasData) {
-        page.clutch.retry();
+        page.swr.retry();
         continue;
       }
 
       // Every other row, a page with a query in flight included: the
-      // clutch re-checks the page, and `opts.inFlight` — else the
+      // SWR re-checks the page, and `opts.inFlight` — else the
       // resource's `invalidateInFlight` — decides what happens to that
-      // query, exactly as on a single clutch.
-      page.clutch.invalidate(opts);
+      // query, exactly as on a single SWR.
+      page.swr.invalidate(opts);
     }
   };
 
@@ -168,12 +168,12 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
    * Assemble the public state from the derived per-page states.
    *
    * The loading flags are aggregates of the shape "some page is like this",
-   * **not** a partition of `isPending` the way they are on a single clutch:
+   * **not** a partition of `isPending` the way they are on a single SWR:
    * after invalidating a feed whose last page had failed, the head page is
    * re-queried behind its data (`isInvalidating`) while the tail retries with
    * nothing to show (`isLoadingNext`), so both are `true` at once.
    */
-  buildState(pages: TResourceClutchState<TArgs, TItem[], TError>[]): TInfiniteResourceState<TArgs, TItem[], TError> {
+  buildState(pages: TResourceSwrState<TArgs, TItem[], TError>[]): TInfiniteResourceState<TArgs, TItem[], TError> {
     let error: TError | null = null;
     let isPending = false;
     let isLoadingNext = false;
@@ -227,7 +227,7 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
    * The rebuild itself is a single-pass push into one array (O(total items)),
    * never a chained `concat`.
    */
-  private _flattenData(pages: TResourceClutchState<TArgs, TItem[], TError>[]): TItem[] | null {
+  private _flattenData(pages: TResourceSwrState<TArgs, TItem[], TError>[]): TItem[] | null {
     const prev = this._lastPagesData;
     let unchanged = prev !== null && prev.length === pages.length;
 
@@ -253,10 +253,10 @@ class InfiniteFeedStore<TArgs, TItem, TError> {
   }
 
   private _createPage(keyed: TKeyed<TArgs>): TPage<TArgs, TItem[], TError> {
-    const clutch = this._resource.createClutch();
+    const swr = this._resource.createSwr();
     // `markPending` hides the not-yet-started gap as pending (same as useResource).
-    clutch.switch(keyed as TArgsOrVoidOrSkip<TArgs>, { markPending: true });
-    return { key: keyed.key, clutch, isStarted: false };
+    swr.switch(keyed as TArgsOrVoidOrSkip<TArgs>, { markPending: true });
+    return { key: keyed.key, swr, isStarted: false };
   }
 }
 

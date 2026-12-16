@@ -3,7 +3,7 @@
 // signals. Its cost is the baseline the fixture is measured against. See `budget.test.ts`.
 import { z } from "zod";
 
-import type { TCommandClutchState, TResourceClutchState } from "@/query";
+import type { TCommandClutchState, TResourceSwrState } from "@/query";
 import type { ReadonlySignal } from "@/signals/types";
 
 import {
@@ -49,7 +49,7 @@ const email = {
         },
     },
     validate: (
-        info$: ReadonlySignal<TResourceClutchState<string, { isValid: boolean; isCorporate: boolean }, ApiError>>,
+        info$: ReadonlySignal<TResourceSwrState<string, { isValid: boolean; isCorporate: boolean }, ApiError>>,
         isDebouncing$: ReadonlySignal<boolean>,
         error: Collect,
         warn: Collect,
@@ -86,7 +86,7 @@ const referralCode = {
             value$().length > 3 && getReferral.bind(`${context$().tenantId}:${value$()}`),
     },
     validate: (
-        referral$: ReadonlySignal<TResourceClutchState<string, { owner: string } | null, ApiError>>,
+        referral$: ReadonlySignal<TResourceSwrState<string, { owner: string } | null, ApiError>>,
         warn: Collect,
     ) => {
         const referral = referral$();
@@ -125,7 +125,7 @@ const address = {
         cityMatchesZip: (
             fields: Inputs<AddressValue>,
             cities$: ReadonlySignal<
-                TResourceClutchState<{ country: string; zip: string }, { city: string }[], ApiError>
+                TResourceSwrState<{ country: string; zip: string }, { city: string }[], ApiError>
             >,
             isDebouncing$: ReadonlySignal<boolean>,
             warn: (node: unknown, message: string) => void,
@@ -136,7 +136,7 @@ const address = {
         },
         region: (
             fields: Inputs<AddressValue>,
-            regions$: ReadonlySignal<TResourceClutchState<string, string[], ApiError>>,
+            regions$: ReadonlySignal<TResourceSwrState<string, string[], ApiError>>,
             error: (node: unknown, message: string, options?: { code?: string }) => void,
         ) => {
             const regions = regions$();
@@ -181,7 +181,7 @@ const company = {
     validate: (
         fields: CompanyInputs,
         vat$: ReadonlySignal<
-            TResourceClutchState<{ country: string; vatId: string }, { valid: boolean; name: string }, ApiError>
+            TResourceSwrState<{ country: string; vatId: string }, { valid: boolean; name: string }, ApiError>
         >,
         error: (node: unknown, message: string) => void,
     ) => {
@@ -346,7 +346,7 @@ export const RegistrationForm = {
         planAvailable: (
             fields: RootInputs,
             plans$: ReadonlySignal<
-                TResourceClutchState<{ tenantId: string }, { id: string; price: number }[], ApiError>
+                TResourceSwrState<{ tenantId: string }, { id: string; price: number }[], ApiError>
             >,
             warn: (node: unknown, message: string) => void,
         ) => {
@@ -387,13 +387,13 @@ type FieldState = { visibleErrors: Issue[] };
 export function useRegistration(form: {
     state$: ReadonlySignal<RootState>;
     email$: ReadonlySignal<FieldState>;
-    emailInfo$: ReadonlySignal<TResourceClutchState<string, { isValid: boolean; isCorporate: boolean }, ApiError>>;
-    zipLookup$: ReadonlySignal<TResourceClutchState<{ country: string; zip: string }, { city: string }[], ApiError>>;
+    emailInfo$: ReadonlySignal<TResourceSwrState<string, { isValid: boolean; isCorporate: boolean }, ApiError>>;
+    zipLookup$: ReadonlySignal<TResourceSwrState<{ country: string; zip: string }, { city: string }[], ApiError>>;
     vatCheck$: ReadonlySignal<
-        TResourceClutchState<{ country: string; vatId: string }, { valid: boolean; name: string }, ApiError>
+        TResourceSwrState<{ country: string; vatId: string }, { valid: boolean; name: string }, ApiError>
     >;
     contacts$: ReadonlySignal<
-        (ContactItem & { known$: ReadonlySignal<TResourceClutchState<string, { known: boolean }, ApiError>> })[]
+        (ContactItem & { known$: ReadonlySignal<TResourceSwrState<string, { known: boolean }, ApiError>> })[]
     >;
     submission$: ReadonlySignal<NoRetry<TCommandClutchState<RegistrationArgs, { id: string }, ApiError>> | null>;
     set: (path: string, value: unknown) => void;

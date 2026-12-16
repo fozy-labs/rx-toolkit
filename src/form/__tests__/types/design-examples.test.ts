@@ -7,7 +7,7 @@
 import { expectTypeOf } from "vitest";
 import { z } from "zod";
 
-import type { TResourceClutchState } from "@/query";
+import type { TResourceSwrState } from "@/query";
 import { useSignal } from "@/react";
 import type { ReadonlySignal } from "@/signals";
 
@@ -112,7 +112,7 @@ describe("design examples", () => {
     it("Field: queries and a rule over the query state", () => {
         type EmailNode = FormInstance<typeof RegistrationForm>["fields"]["email"];
         expectTypeOf<ReturnType<EmailNode["queries"]["emailInfo$"]>>().toEqualTypeOf<
-            TResourceClutchState<string, EmailInfo, NetError>
+            TResourceSwrState<string, EmailInfo, NetError>
         >();
         expectTypeOf<EmailNode["queries"]["emailInfo"]["isDebouncing$"]>().toEqualTypeOf<ReadonlySignal<boolean>>();
         expectTypeOf<FormInput<typeof email>>().toEqualTypeOf<string>();
@@ -136,7 +136,7 @@ describe("design examples", () => {
     it("Group: computed and queries of the root", () => {
         expectTypeOf<Form["computed"]["emailPlaceholder$"]>().toEqualTypeOf<ReadonlySignal<string | undefined>>();
         expectTypeOf<ReturnType<Form["queries"]["tariffs$"]>>().toEqualTypeOf<
-            TResourceClutchState<"free" | "pro", string[], NetError>
+            TResourceSwrState<"free" | "pro", string[], NetError>
         >();
         expectTypeOf<ReturnType<Form["queries"]["tariffs$"]>["data"]>().not.toBeAny();
     });
@@ -204,7 +204,7 @@ describe("design examples", () => {
             expectTypeOf(emailState.visibleErrors[0]?.message).toEqualTypeOf<string>();
             expectTypeOf(phonesState.items).toEqualTypeOf(form.fields.phones.items$());
             expectTypeOf(root.canSubmit).toEqualTypeOf<boolean>();
-            expectTypeOf(info).toEqualTypeOf<TResourceClutchState<string, EmailInfo, NetError>>();
+            expectTypeOf(info).toEqualTypeOf<TResourceSwrState<string, EmailInfo, NetError>>();
 
             const onValueChange: (value: string) => void = form.fields.email.set;
             const onBlur: () => void = form.fields.email.blur;

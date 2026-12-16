@@ -699,15 +699,15 @@ describe("automatic resource revalidation", () => {
         const previousRun = deferred<string>();
         const previousQuery = vi.fn((id: number) => (id === 1 ? Promise.resolve("previous") : previousRun.promise));
         const resource = api.createResource({ queryFn: previousQuery, retentionTime: false });
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        clutch.start();
+        const swr = resource.createSwr();
+        swr.switch(1);
+        swr.start();
         await flushMicrotasks();
         expect(resource.getState(1)).toMatchObject({ data: "previous", updatedAt: 0 });
 
         vi.setSystemTime(100);
-        clutch.switch(2);
-        expect(clutch.state$()).toMatchObject({
+        swr.switch(2);
+        expect(swr.state$()).toMatchObject({
             data: "previous",
             dataArgs: 1,
             dataSource: "previous",
@@ -725,12 +725,12 @@ describe("automatic resource revalidation", () => {
             },
             retentionTime: false,
         });
-        const placeholderClutch = placeholderResource.createClutch();
-        placeholderClutch.switch(1);
-        placeholderClutch.start();
+        const placeholderSwr = placeholderResource.createSwr();
+        placeholderSwr.switch(1);
+        placeholderSwr.start();
         await flushMicrotasks();
-        placeholderClutch.switch(2);
-        expect(placeholderClutch.state$()).toMatchObject({
+        placeholderSwr.switch(2);
+        expect(placeholderSwr.state$()).toMatchObject({
             data: "placeholder",
             dataSource: "placeholder",
             updatedAt: null,

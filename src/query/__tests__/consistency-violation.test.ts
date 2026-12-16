@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import Resource from "@/query/core/resource/Resource";
-import { ResourceClutch } from "@/query/core/resource/ResourceClutch";
+import { ResourceSwr } from "@/query/core/resource/ResourceSwr";
 import { stableStringify } from "@/query/lib/stableStringify";
 import type { IResourceConfig, TQueryEntryState } from "@/query/types";
 
@@ -18,7 +18,7 @@ import type { IResourceConfig, TQueryEntryState } from "@/query/types";
  * an empty patch list and lands in a clean `success` with the server data.
  *
  * Everything that reads `state$` synchronously depends on this: `fetch()` /
- * `whenFetched()` / a command's result promise settle on `success`, clutches
+ * `whenFetched()` / a command's result promise settle on `success`, SWRs
  * and `useSuspenseResource` render it. A transient `success` carrying the
  * discarded optimistic data would leak into all of them in the same tick.
  */
@@ -135,15 +135,15 @@ describe("consistency violation on rebase", () => {
         await expect(resource.ensure()).resolves.toEqual({ items: [{ n: 99 }] });
     });
 
-    it("keeps the clutch on the in-flight row until the follow-up run settles", async () => {
+    it("keeps the SWR on the in-flight row until the follow-up run settles", async () => {
         const { resource } = await withPendingPatch([INCOMPATIBLE, { items: [{ n: 5 }] }]);
 
-        const clutch = new ResourceClutch<void, Items>(resource);
-        clutch.switch(undefined);
-        clutch.start();
+        const swr = new ResourceSwr<void, Items>(resource);
+        swr.switch(undefined);
+        swr.start();
 
         const seen: { status: string; isInvalidating: boolean; data: Items | null }[] = [];
-        const sub = clutch.state$.obs.subscribe((state) =>
+        const sub = swr.state$.obs.subscribe((state) =>
             seen.push({ status: state.status, isInvalidating: state.isInvalidating, data: state.data }),
         );
         seen.length = 0;
@@ -154,13 +154,13 @@ describe("consistency violation on rebase", () => {
         await flushMicrotasks();
         sub.unsubscribe();
 
-        // Until the follow-up run settles, the clutch reports an invalidation in
+        // Until the follow-up run settles, the SWR reports an invalidation in
         // flight over the stale data — never a settled success carrying it.
         const beforeSettle = seen.slice(0, -1);
         expect(beforeSettle.every((s) => s.status === "pending" && s.isInvalidating)).toBe(true);
         expect(seen.at(-1)).toEqual({ status: "success", isInvalidating: false, data: { items: [{ n: 5 }] } });
 
-        clutch.switch(undefined);
+        swr.switch(undefined);
     });
 
     it("runs exactly one follow-up query", async () => {

@@ -34,7 +34,7 @@ type TBatch = Promise<ReadonlySet<string>>;
  * Engine behind `api.unstable_createProjectionResource`.
  *
  * The projection resource itself is an ordinary {@link IResource} caching one entry
- * per id-set, so clutches, React hooks, SWR and plugin augmentation work
+ * per id-set, so SWRs, React hooks, SWR and plugin augmentation work
  * unchanged. This runtime plugs into that resource (as its `queryFn`,
  * `onCacheEntryAdded` and in-place revalidation) and deduplicates the
  * traffic underneath.

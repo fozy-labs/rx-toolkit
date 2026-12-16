@@ -6,23 +6,23 @@ import { Signal } from "@/signals";
 import { useSignalWithServerSnapshot } from "@/signals/react/useSignalWithServerSnapshot";
 
 import { SKIP } from "../constants";
-import { ResourceClutch } from "../core/resource";
+import { ResourceSwr } from "../core/resource";
 import { IDLE_ENTRY_STATE } from "../core/resource/entry-state";
 
 import type {
   IResource,
-  IResourceClutch,
+  IResourceSwr,
   TInvalidateOptions,
   TKeyed,
-  TResourceClutchIdleState,
-  TResourceClutchState,
   TResourcesStateOf,
+  TResourceSwrIdleState,
+  TResourceSwrState,
 } from "@/query/types";
 import type { ReadonlySignal } from "@/signals";
 
 type TAnyResource = IResource<unknown, unknown, unknown>;
-type TAnyClutch = IResourceClutch<unknown, unknown, unknown>;
-type TAnyState = TResourceClutchState<unknown, unknown, unknown>;
+type TAnySwr = IResourceSwr<unknown, unknown, unknown>;
+type TAnyState = TResourceSwrState<unknown, unknown, unknown>;
 type TAnyResourcesState = TResourcesStateOf<unknown, unknown, unknown>;
 
 // ==================== Input ====================
@@ -46,7 +46,7 @@ export interface TResourcesSpec {
 const objectIds = new WeakMap<object, number>();
 let lastObjectId = 0;
 
-/** A stable number per object (resource, clutch), for identity keys. */
+/** A stable number per object (resource, SWR), for identity keys. */
 function idOf(object: object): number {
   let id = objectIds.get(object);
   if (id === undefined) {
@@ -58,8 +58,8 @@ function idOf(object: object): number {
 
 function isBoundResource(value: unknown): value is { resource: TAnyResource; args: unknown } {
   if (typeof value !== "object" || value === null) return false;
-  const bound = value as { kind?: unknown; resource?: { createClutch?: unknown } };
-  return bound.kind === "resource" && typeof bound.resource?.createClutch === "function";
+  const bound = value as { kind?: unknown; resource?: { createSwr?: unknown } };
+  return bound.kind === "resource" && typeof bound.resource?.createSwr === "function";
 }
 
 export function parseResources(input: unknown, hookName: string, allowSkip: boolean): TResourcesSpec {
@@ -103,7 +103,7 @@ export function parseResources(input: unknown, hookName: string, allowSkip: bool
 const noop = (): void => {};
 
 /** The state of a `SKIP` slot: row 1, with nothing to retry or invalidate. */
-const SKIPPED_SLOT_STATE: TResourceClutchIdleState = Object.freeze({
+const SKIPPED_SLOT_STATE: TResourceSwrIdleState = Object.freeze({
   ...IDLE_ENTRY_STATE,
   retry: noop,
   invalidate: noop,
@@ -112,9 +112,9 @@ const SKIPPED_SLOT_STATE: TResourceClutchIdleState = Object.freeze({
 interface TSlot {
   name: string;
   resource: TAnyResource | null;
-  /** `<resource id>:<args key>` — the clutch identity; `null` for `SKIP`. */
-  clutchKey: string | null;
-  clutch: TAnyClutch | null;
+  /** `<resource id>:<args key>` — the SWR identity; `null` for `SKIP`. */
+  swrKey: string | null;
+  swr: TAnySwr | null;
 }
 
 /** The Suspense rule of the aggregate: every slot has data, or one failed with nothing to show. */
@@ -128,29 +128,29 @@ export function isFailedWithNothingToShow(state: TAnyState): boolean {
 
 /**
  * Engine behind one slot set of `useResources` / `useSuspenseResources`: one
- * clutch per distinct `(resource, args key)`, and one combined signal over
+ * SWR per distinct `(resource, args key)`, and one combined signal over
  * their states — so the hook subscribes once, whatever the slot count.
  *
- * Like `useResourceClutch`, render never mutates a store other renders may
- * observe: the hook creates a new store when the slot set changes. A clutch of
+ * Like `useResourceSwr`, render never mutates a store other renders may
+ * observe: the hook creates a new store when the slot set changes. An SWR of
  * the last committed store is reused as is when its `(resource, args key)` is
  * still in the set; a new one is created during render and started after
- * commit. A new clutch of a named slot adopts the stale data of the committed
- * clutch under the same name and resource (SWR, as `useResource`); an array
+ * commit. A new SWR of a named slot adopts the stale data of the committed
+ * SWR under the same name and resource (SWR, as `useResource`); an array
  * slot does not — an index is no identity, so row `i` never shows another
  * row's data.
  */
 export class ResourcesStore {
   readonly isArray: boolean;
   readonly state$: ReadonlySignal<TAnyState[]>;
-  /** {@link state$} as the server renders it (see `useResourceClutchState`). */
+  /** {@link state$} as the server renders it (see `useResourceSwrState`). */
   readonly serverState$: ReadonlySignal<TAnyState[]>;
 
   private readonly _slots: readonly TSlot[];
-  /** The distinct clutches, in first-slot order. */
-  private readonly _clutches: readonly TAnyClutch[];
-  /** One clutch per `(resource, args key)`: the target of `retry` / `invalidate`. */
-  private readonly _clutchPerKey: ReadonlyMap<string, TAnyClutch>;
+  /** The distinct SWRs, in first-slot order. */
+  private readonly _swrs: readonly TAnySwr[];
+  /** One SWR per `(resource, args key)`: the target of `retry` / `invalidate`. */
+  private readonly _swrPerKey: ReadonlyMap<string, TAnySwr>;
 
   private _whenSettled: Promise<void> | null = null;
   /** Per-slot data of the last {@link buildState} call that had data. */
@@ -162,103 +162,103 @@ export class ResourcesStore {
     this.isArray = spec.isArray;
 
     const committedByName = new Map<string, TSlot>();
-    const reusable = new Map<string, TAnyClutch>();
+    const reusable = new Map<string, TAnySwr>();
     for (const slot of committed?._slots ?? []) {
       if (committed!.isArray === spec.isArray) committedByName.set(slot.name, slot);
-      if (slot.clutch !== null && !reusable.has(slot.clutchKey!)) reusable.set(slot.clutchKey!, slot.clutch);
+      if (slot.swr !== null && !reusable.has(slot.swrKey!)) reusable.set(slot.swrKey!, slot.swr);
     }
 
-    // A new clutch is shared only by the slots that adopt the same stale
-    // data: a clutch holds one SWR fallback, and named slots converging on
-    // one query each keep their own. Their clutches share the cache entry.
-    const created = new Map<string, Map<TAnyClutch | null, TAnyClutch>>();
-    const clutchPerKey = new Map<string, TAnyClutch>();
+    // A new SWR is shared only by the slots that adopt the same stale
+    // data: an SWR holds one stale fallback, and named slots converging on
+    // one query each keep their own. Their SWRs share the cache entry.
+    const created = new Map<string, Map<TAnySwr | null, TAnySwr>>();
+    const swrPerKey = new Map<string, TAnySwr>();
     this._slots = spec.slots.map((slot): TSlot => {
       if (slot.resource === null || slot.keyed === null) {
-        return { name: slot.name, resource: null, clutchKey: null, clutch: null };
+        return { name: slot.name, resource: null, swrKey: null, swr: null };
       }
 
-      const clutchKey = `${idOf(slot.resource)}:${slot.keyed.key}`;
+      const swrKey = `${idOf(slot.resource)}:${slot.keyed.key}`;
       const sameName = committedByName.get(slot.name);
-      let clutch = sameName?.clutchKey === clutchKey ? sameName.clutch! : reusable.get(clutchKey);
-      if (clutch === undefined) {
+      let swr = sameName?.swrKey === swrKey ? sameName.swr! : reusable.get(swrKey);
+      if (swr === undefined) {
         const previous = this._previousOf(slot, sameName);
-        let byPrevious = created.get(clutchKey);
-        if (byPrevious === undefined) created.set(clutchKey, (byPrevious = new Map()));
-        clutch = byPrevious.get(previous) ?? this._createClutch(slot, previous);
-        byPrevious.set(previous, clutch);
+        let byPrevious = created.get(swrKey);
+        if (byPrevious === undefined) created.set(swrKey, (byPrevious = new Map()));
+        swr = byPrevious.get(previous) ?? this._createSwr(slot, previous);
+        byPrevious.set(previous, swr);
       }
-      if (!clutchPerKey.has(clutchKey)) clutchPerKey.set(clutchKey, clutch);
+      if (!swrPerKey.has(swrKey)) swrPerKey.set(swrKey, swr);
 
-      return { name: slot.name, resource: slot.resource, clutchKey, clutch };
+      return { name: slot.name, resource: slot.resource, swrKey, swr };
     });
-    this._clutches = [...new Set(this._slots.flatMap((slot) => (slot.clutch === null ? [] : [slot.clutch])))];
-    this._clutchPerKey = clutchPerKey;
+    this._swrs = [...new Set(this._slots.flatMap((slot) => (slot.swr === null ? [] : [slot.swr])))];
+    this._swrPerKey = swrPerKey;
 
     this.state$ = Signal.compute(
-      () => this._slots.map((slot) => (slot.clutch === null ? SKIPPED_SLOT_STATE : slot.clutch.state$())),
+      () => this._slots.map((slot) => (slot.swr === null ? SKIPPED_SLOT_STATE : slot.swr.state$())),
       { isDisabled: true },
     );
     this.serverState$ = Signal.compute(
       () =>
         this._slots.map((slot) => {
-          if (slot.clutch === null) return SKIPPED_SLOT_STATE;
-          return slot.clutch instanceof ResourceClutch ? slot.clutch._serverState$() : slot.clutch.state$();
+          if (slot.swr === null) return SKIPPED_SLOT_STATE;
+          return slot.swr instanceof ResourceSwr ? slot.swr._serverState$() : slot.swr.state$();
         }),
       { isDisabled: true },
     );
   }
 
-  /** Start every clutch. Idempotent: runs after every commit of the store. */
+  /** Start every SWR. Idempotent: runs after every commit of the store. */
   start(): void {
-    for (const clutch of this._clutches) clutch.start();
+    for (const swr of this._swrs) swr.start();
   }
 
   /** See {@link TResourcesStateMethods.invalidate}. */
   invalidate = (opts?: TInvalidateOptions): void => {
-    for (const clutch of this._clutchPerKey.values()) {
-      const state = clutch.state$.peek();
+    for (const swr of this._swrPerKey.values()) {
+      const state = swr.state$.peek();
 
       if (state.status === "idle") continue;
 
       // Row 7 — nothing on screen to re-check, only a failure to repeat
-      // (the clutch rejects `invalidate()` there).
+      // (the SWR rejects `invalidate()` there).
       if (isFailedWithNothingToShow(state)) {
-        clutch.retry();
+        swr.retry();
         continue;
       }
 
-      clutch.invalidate(opts);
+      swr.invalidate(opts);
     }
   };
 
   /** See {@link TResourcesStateMethods.retry}. */
   retry = (): void => {
-    for (const clutch of this._clutchPerKey.values()) {
-      if (clutch.state$.peek().status === "error") clutch.retry();
+    for (const swr of this._swrPerKey.values()) {
+      if (swr.state$.peek().status === "error") swr.retry();
     }
   };
 
   /**
    * Promise resolving once the aggregate is renderable (see
    * {@link isRenderable}), for `useSuspenseResources`. It never rejects and
-   * is cached for one loading phase, as `ResourceClutch.whenSettled`.
+   * is cached for one loading phase, as `ResourceSwr.whenSettled`.
    *
    * One subscription to {@link state$} holds every slot's entry until the
-   * whole set settles — a wait per clutch would release a fast slot's
+   * whole set settles — a wait per SWR would release a fast slot's
    * entry long before the slowest one settles, and a short `retentionTime`
    * would evict it. On resolution, including when already renderable,
    * entries with data or a failure get the same eviction grace period as
-   * a single clutch.
+   * a single SWR.
    */
   whenSettled(): Promise<void> {
     if (this._whenSettled !== null) return this._whenSettled;
 
     const keep = (states: readonly TAnyState[]): void => {
       states.forEach((state, index) => {
-        const clutch = this._slots[index].clutch;
-        if ((state.hasData || isFailedWithNothingToShow(state)) && clutch instanceof ResourceClutch) {
-          clutch._keepSettled();
+        const swr = this._slots[index].swr;
+        if ((state.hasData || isFailedWithNothingToShow(state)) && swr instanceof ResourceSwr) {
+          swr._keepSettled();
         }
       });
     };
@@ -281,7 +281,7 @@ export class ResourcesStore {
    * "some slot is like this"; `error` is the first slot error in slot order.
    * `status` is the first that matches: `idle` (every slot is `SKIP`),
    * `pending` (a slot has a query in flight — before `error`, so a slot
-   * retrying a failure reads `pending` with `hasError`, as a single clutch),
+   * retrying a failure reads `pending` with `hasError`, as a single SWR),
    * `error`, `success`.
    */
   buildState(states: TAnyState[]): TAnyResourcesState {
@@ -296,7 +296,7 @@ export class ResourcesStore {
     let error: unknown = null;
 
     states.forEach((state, index) => {
-      if (this._slots[index].clutch === null) return;
+      if (this._slots[index].swr === null) return;
 
       engaged++;
       if (state.hasData) withData++;
@@ -359,20 +359,20 @@ export class ResourcesStore {
     return Object.fromEntries(this._slots.map((slot, index) => [slot.name, values[index]]));
   }
 
-  /** The committed clutch whose data a new clutch of a named slot adopts (SWR); never for an array. */
-  private _previousOf(slot: TSlotSpec, sameName: TSlot | undefined): TAnyClutch | null {
-    if (this.isArray || sameName === undefined || sameName.clutch === null) return null;
-    return sameName.resource === slot.resource ? sameName.clutch : null;
+  /** The committed SWR whose data a new SWR of a named slot adopts (SWR); never for an array. */
+  private _previousOf(slot: TSlotSpec, sameName: TSlot | undefined): TAnySwr | null {
+    if (this.isArray || sameName === undefined || sameName.swr === null) return null;
+    return sameName.resource === slot.resource ? sameName.swr : null;
   }
 
-  private _createClutch(slot: TSlotSpec, previous: TAnyClutch | null): TAnyClutch {
-    const clutch = slot.resource!.createClutch();
-    if (previous !== null) clutch.adoptPrevious(previous);
+  private _createSwr(slot: TSlotSpec, previous: TAnySwr | null): TAnySwr {
+    const swr = slot.resource!.createSwr();
+    if (previous !== null) swr.adoptPrevious(previous);
 
-    // `markPending` reports `pending` instead of `idle` while the clutch
-    // waits for its start (see `useResourceClutch`).
-    clutch.switch(slot.keyed, { markPending: true });
-    return clutch;
+    // `markPending` reports `pending` instead of `idle` while the SWR
+    // waits for its start (see `useResourceSwr`).
+    swr.switch(slot.keyed, { markPending: true });
+    return swr;
   }
 }
 
@@ -382,7 +382,7 @@ export class ResourcesStore {
  * The store behind `useResources` / `useSuspenseResources` and its live
  * aggregate. One store per slot set, keyed by its serialized identity — an
  * inline record or `ids.map(...)` is a new object every render but the same
- * set. The store's clutches start in a layout effect, once committed; a
+ * set. The store's SWRs start in a layout effect, once committed; a
  * suspending hook starts them itself.
  */
 export function useResourcesStore(input: unknown, hookName: string, allowSkip: boolean) {

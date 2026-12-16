@@ -9,7 +9,7 @@ import type {
     TArgsOrVoidOrSkip,
     TCommandClutchState,
     TInfiniteResourceState,
-    TResourceClutchState,
+    TResourceSwrState,
     TSuspenseResourceState,
     TTriggerPromise,
 } from "@/query/types";
@@ -48,7 +48,7 @@ describe("Plugin HKT type-level tests", () => {
 
     // ---------- useResource has correct signature ----------
 
-    it("useResource has correct signature (args: TArgsOrVoidOrSkip<TArgs>) => TResourceClutchState<TArgs, TData>", () => {
+    it("useResource has correct signature (args: TArgsOrVoidOrSkip<TArgs>) => TResourceSwrState<TArgs, TData>", () => {
         type TArgs = { id: number };
         type TData = { name: string };
 
@@ -63,7 +63,7 @@ describe("Plugin HKT type-level tests", () => {
         type Ret = ReturnType<HookFn>;
 
         assertType<IsExact<Param, TArgsOrVoidOrSkip<TArgs>>>(true as const);
-        assertType<IsExact<Ret, TResourceClutchState<TArgs, TData>>>(true as const);
+        assertType<IsExact<Ret, TResourceSwrState<TArgs, TData>>>(true as const);
     });
 
     // ---------- useResource with void args ----------
@@ -137,7 +137,7 @@ describe("Plugin HKT type-level tests", () => {
         type Ret = ReturnType<HookFn>;
 
         assertType<IsExact<Param, TArgsOrVoidOrSkip<number[]>>>(true as const);
-        assertType<IsExact<Ret, TResourceClutchState<number[], TUser[]>>>(true as const);
+        assertType<IsExact<Ret, TResourceSwrState<number[], TUser[]>>>(true as const);
     });
 
     it("unstable_createProjectionResource with parseArgs → useResource typed over the custom args", () => {

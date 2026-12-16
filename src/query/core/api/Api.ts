@@ -235,7 +235,7 @@ export class Api implements IApi {
   ): IResource<TArgs, TItem[]> => {
     const runtime = new ProjectionRuntime<TArgs, TId, TItem, TResArgs, TResData>(opts);
 
-    // An ordinary resource caching one entry per id-set, so clutches, hooks,
+    // An ordinary resource caching one entry per id-set, so SWRs, hooks,
     // SWR and plugin augmentation work unchanged; the runtime deduplicates
     // the network traffic underneath. Snapshots are disabled: the id-set
     // entries are derived projections, and the wrapped resource owns the

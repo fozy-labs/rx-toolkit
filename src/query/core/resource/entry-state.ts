@@ -13,10 +13,10 @@ import type {
 // with nothing to show), 5 (success), 6 / 12 (re-query behind the entry's own
 // data), 7 (failed with nothing to show) and 9 (failed re-query). `dataSource`
 // is only `none` or `current` here — previous and placeholder data belong to the
-// clutch, not to the entry.
+// SWR, not to the entry.
 //
 // Shared by both derivations so they cannot drift: `Resource.getState` returns
-// these rows as they are, and `ResourceClutch` uses them for every row whose
+// these rows as they are, and `ResourceSwr` uses them for every row whose
 // data comes from the entry itself, layering previous / placeholder data and the
 // state methods on top.
 
@@ -41,8 +41,8 @@ export const IDLE_ENTRY_STATE: TResourceEntryIdleState = {
  * Rows 2 / 10 — a load is in flight with nothing to show. A non-null `error` is
  * the failure the load retries (row 10).
  *
- * Also the row a clutch reports before its cache entry exists: a started (or
- * `markPending`) clutch is loading, and the entry it is about to create starts
+ * Also the row an SWR reports before its cache entry exists: a started (or
+ * `markPending`) SWR is loading, and the entry it is about to create starts
  * in exactly this state.
  */
 export function buildPendingEntryState<TArgs, TError>(
@@ -69,11 +69,11 @@ export function buildPendingEntryState<TArgs, TError>(
  * The entry row of a query entry's state, for arguments `args`.
  *
  * `args` is what the reader observes and `dataArgs` what the data was loaded
- * for; on an entry read directly they are the same value, on a clutch they can
+ * for; on an entry read directly they are the same value, on an SWR they can
  * only differ once previous data is involved — which never reaches this builder.
  *
  * The idle row is out of reach here: it says "no cache entry", and a raw entry
- * record only exists once one does. Callers that need it (a clutch with no
+ * record only exists once one does. Callers that need it (an SWR with no
  * args, `getState` on an absent entry) use {@link IDLE_ENTRY_STATE} instead.
  */
 export function buildEntryState<TArgs, TData, TError>(

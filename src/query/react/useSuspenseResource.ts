@@ -1,4 +1,4 @@
-import { useResourceClutch, useResourceClutchState } from "./useResourceClutch";
+import { useResourceSwr, useResourceSwrState } from "./useResourceSwr";
 import { waitForSuspense } from "./waitForSuspense";
 
 import type { IResource, TArgsOrVoid, TSuspenseResourceState } from "@/query/types";
@@ -16,7 +16,7 @@ import type { IResource, TArgsOrVoid, TSuspenseResourceState } from "@/query/typ
  *    failure while it is retained. To re-query, call the query's `mapError`
  *    context `retry` or `resource.invalidate(args)` from the reset handler;
  * 3. otherwise the query is in flight with nothing to show: a promise is thrown
- *    → the nearest `<Suspense fallback>` is shown until the clutch settles.
+ *    → the nearest `<Suspense fallback>` is shown until the SWR settles.
  *
  * Only the first step returns, so the three loading flags are the right hooks
  * for inline indicators: a background invalidation (row 6) never suspends, and
@@ -35,9 +35,9 @@ export function useSuspenseResource<TArgs, TData, TError = unknown>(
   resource: IResource<TArgs, TData, TError>,
   args: TArgsOrVoid<TArgs>,
 ): TSuspenseResourceState<TArgs, TData, TError> {
-  const clutch = useResourceClutch(resource, args);
+  const swr = useResourceSwr(resource, args);
 
-  const state = useResourceClutchState(clutch);
+  const state = useResourceSwrState(swr);
 
   // 1. Something to show → render it, whatever the query is doing.
   if (state.hasData) {
@@ -50,5 +50,5 @@ export function useSuspenseResource<TArgs, TData, TError = unknown>(
   }
 
   // 3. Idle or loading with nothing to show → suspend until data or error.
-  throw waitForSuspense(clutch);
+  throw waitForSuspense(swr);
 }

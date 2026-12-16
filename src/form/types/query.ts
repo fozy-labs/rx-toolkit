@@ -1,23 +1,23 @@
-import type { TBoundResource, TClutchWhenSettledOptions, TResourceClutchState } from "@/query/types";
+import type { TBoundResource, TResourceSwrState, TSwrWhenSettledOptions } from "@/query/types";
 import type { ReadonlySignal } from "@/signals/types";
 
 // The declaration side of `queries` (keys, debounce, their checks) is in `definition.ts`.
 
 // ==================== Instance ====================
 
-/** The state of a query node: the resource clutch state of the bound resource, `idle` before the first key. */
+/** The state of a query node: the resource SWR state of the bound resource, `idle` before the first key. */
 export type QueryState<TBound>
   = TBound extends TBoundResource<infer TArgs, infer TData, infer TError>
-    ? TResourceClutchState<TArgs, TData, TError>
+    ? TResourceSwrState<TArgs, TData, TError>
     : never;
 
 /** A query node of the instance: `queries.<k>`. */
 export interface QueryNode<TBound = TBoundResource<any, any, any>> {
   readonly state$: ReadonlySignal<QueryState<TBound>>;
-  /** The key has new args that have not reached the clutch yet. */
+  /** The key has new args that have not reached the SWR yet. */
   readonly isDebouncing$: ReadonlySignal<boolean>;
   /** Resolves by the Suspense rule, or with `{ waitForDone: true }` once the node is not pending. */
-  readonly whenSettled: (options?: TClutchWhenSettledOptions) => Promise<void>;
+  readonly whenSettled: (options?: TSwrWhenSettledOptions) => Promise<void>;
 }
 
 /** A query as a callback context sees it: no `whenSettled`, the state through `queries.<k>$`. */

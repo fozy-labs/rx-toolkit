@@ -1,5 +1,5 @@
 // A consumer of the query module: every export is left to inference, so its declaration names
-// the clutch and entry states — whole and narrowed. `declarations.test.ts` compiles it against
+// the SWR, clutch and entry states — whole and narrowed. `declarations.test.ts` compiles it against
 // the built package, with `@/index` replaced by the package name.
 import {
     createApi,
@@ -9,7 +9,7 @@ import {
     type TEnvironmentState,
     type TInvalidateOnOptions,
     type TProjectionResourceOptions,
-    type TResourceClutchState,
+    type TResourceSwrState,
     type TResourceEntryState,
 } from "@/index";
 import { reactHooksPlugin, useResources, useSuspenseResources } from "@/react";
@@ -87,15 +87,15 @@ export function useSave() {
 
 export const entry = user.getState(1);
 
-export function failedClutch(state: TResourceClutchState<Args, Data>) {
+export function failedSwr(state: TResourceSwrState<Args, Data>) {
     return state.hasError ? state : null;
 }
 
-export function pendingClutch(state: TResourceClutchState<Args, Data>) {
+export function pendingSwr(state: TResourceSwrState<Args, Data>) {
     return state.isPending ? state : null;
 }
 
-export function shownClutch(state: TResourceClutchState<Args, Data>) {
+export function shownSwr(state: TResourceSwrState<Args, Data>) {
     return state.hasData ? state : null;
 }
 

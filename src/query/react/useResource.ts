@@ -1,11 +1,11 @@
-import { useResourceClutch, useResourceClutchState } from "./useResourceClutch";
+import { useResourceSwr, useResourceSwrState } from "./useResourceSwr";
 
-import type { IResource, TArgsOrVoidOrSkip, TResourceClutchState } from "@/query/types";
+import type { IResource, TArgsOrVoidOrSkip, TResourceSwrState } from "@/query/types";
 
 /**
  * Observe a resource for the given args and re-render on every state change.
  *
- * The returned state is the full clutch state — one of the fourteen rows of the
+ * The returned state is the full SWR state — one of the fourteen rows of the
  * state matrix. Gate the rendering of data on `hasData` rather than on
  * `status === "success"`: a background invalidation is `status: "pending"` over
  * the very data it re-checks (row 6), and a failure keeps whatever was on
@@ -17,13 +17,13 @@ import type { IResource, TArgsOrVoidOrSkip, TResourceClutchState } from "@/query
  *
  * @param resource - The resource to observe.
  * @param args - Query arguments, `void` when `TArgs` is `void`, or `SKIP`.
- * @returns The live resource clutch state.
+ * @returns The live resource SWR state.
  */
 export function useResource<TArgs, TData, TError = unknown>(
   resource: IResource<TArgs, TData, TError>,
   args: TArgsOrVoidOrSkip<TArgs>,
-): TResourceClutchState<TArgs, TData, TError> {
-  const clutch = useResourceClutch(resource, args);
+): TResourceSwrState<TArgs, TData, TError> {
+  const swr = useResourceSwr(resource, args);
 
-  return useResourceClutchState(clutch);
+  return useResourceSwrState(swr);
 }

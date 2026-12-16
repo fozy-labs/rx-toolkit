@@ -54,7 +54,7 @@ function emailForm(resource: IResource<string, EmailInfo>, email = "") {
     return FormSignal.state(def, { state: { email } });
 }
 
-/** The args the clutch was switched to, in order. */
+/** The args the SWR was switched to, in order. */
 const calls = (queryFn: ReturnType<typeof emailResource>["queryFn"]) => queryFn.mock.calls.map(([email]) => email);
 
 describe("debounce", () => {
@@ -159,7 +159,7 @@ describe("debounce", () => {
         states.unsubscribe();
     });
 
-    it("isDebouncing$ is the mismatch of the key's args and the clutch's; isPending$ includes it", async () => {
+    it("isDebouncing$ is the mismatch of the key's args and the SWR's; isPending$ includes it", async () => {
         const { resource } = emailResource();
         const { email } = emailForm(resource, "a@x.com").fields;
         const debouncing = record(email.queries.emailInfo.isDebouncing$);
@@ -222,7 +222,7 @@ describe("freshness: the Field rule gives no verdict on foreign data (F02)", () 
     const messages = (form: ReturnType<typeof emailForm>) =>
         form.fields.email.issues$().map((issue) => `${issue.severity}: ${issue.message}`);
 
-    it("neither while debouncing nor while the clutch shows the previous args' data", async () => {
+    it("neither while debouncing nor while the SWR shows the previous args' data", async () => {
         const { resource } = emailResource();
         const form = emailForm(resource, "taken@x.com");
         const issues = record(form.fields.email.issues$);

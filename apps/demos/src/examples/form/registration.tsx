@@ -53,7 +53,7 @@ const RegistrationForm = api.defineForm({
             },
             validate: ({ queries, error, warn }) => {
                 // No verdict on data of other args: while debouncing, or while the
-                // clutch shows the previous email's answer.
+                // SWR shows the previous email's answer.
                 if (queries.info.isDebouncing$()) return;
                 const info = queries.info$();
                 if (info.status === 'error') return warn('Не удалось проверить email');

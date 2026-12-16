@@ -476,7 +476,7 @@ describe("createApi.createResource", () => {
         expect(resource.invalidate).toBeTypeOf("function");
         expect(resource.getEntry).toBeTypeOf("function");
         expect(resource.getEntries).toBeTypeOf("function");
-        expect(resource.createClutch).toBeTypeOf("function");
+        expect(resource.createSwr).toBeTypeOf("function");
         expect(resource.serialize).toBeTypeOf("function");
     });
 

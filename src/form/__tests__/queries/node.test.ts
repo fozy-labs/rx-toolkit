@@ -62,7 +62,7 @@ describe("query node", () => {
         expect(entryArgs(resource)).toEqual([]);
     });
 
-    it("state$ is TResourceClutchState as is", async () => {
+    it("state$ is TResourceSwrState as is", async () => {
         const { resource, failing } = emailResource();
         const form = emailForm(resource, "taken@x.com");
         const { email } = form.fields;
@@ -91,7 +91,7 @@ describe("query node", () => {
         await advance(LATENCY);
         expect(email.queries.info$()).toMatchObject({ status: "error", dataSource: "previous", hasError: true });
 
-        // The state methods are the clutch's.
+        // The state methods are the SWR's.
         failing.clear();
         email.queries.info$().retry();
         expect(email.queries.info$()).toMatchObject({ status: "pending", hasError: true });
@@ -368,7 +368,7 @@ describe("query node", () => {
     });
 
     describe("wiring", () => {
-        it("one clutch per key per node instance: list items run their own queries", async () => {
+        it("one SWR per key per node instance: list items run their own queries", async () => {
             const { resource, queryFn } = emailResource();
             const def = g({
                 fields: {

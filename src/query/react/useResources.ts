@@ -7,7 +7,7 @@ import type { TResourcesInput, TResourcesState } from "@/query/types";
  * bound resources (`resource.bind(args)`); a slot can be `SKIP`. A literal
  * tuple stays a tuple in `states` and `data`, `ids.map(...)` is an array.
  *
- * - `states` — every slot's clutch state, the shape `useResource` returns;
+ * - `states` — every slot's SWR state, the shape `useResource` returns;
  * - `hasData` / `data` — every engaged slot has data (a `SKIP` slot is
  *   `null`); `[]` / `{}` have data at once, an all-`SKIP` input is `idle`;
  * - `status` — `idle` (every slot is `SKIP`), `pending` (some slot has a

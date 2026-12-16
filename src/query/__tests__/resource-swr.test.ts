@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockIn
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import { SKIP } from "@/query/constants";
 import Resource from "@/query/core/resource/Resource";
-import { ResourceClutch } from "@/query/core/resource/ResourceClutch";
+import { ResourceSwr } from "@/query/core/resource/ResourceSwr";
 import { stableStringify } from "@/query/lib/stableStringify";
-import type { IResourceClutch, IResourceConfig, TResourceClutchState } from "@/query/types";
+import type { IResourceSwr, IResourceConfig, TResourceSwrState } from "@/query/types";
 import { Batcher } from "@/signals/base/Batcher";
 import { Signal } from "@/signals/signals/Signal";
 
@@ -43,7 +43,7 @@ const ROWS_WITH_ERROR: TRow[] = [7, 8, 9, 10, 11, 12, 13, 14];
  * all six flags, the flags recomputed from the row per the formula table.
  */
 function expectRow(
-    state: TResourceClutchState<number, string>,
+    state: TResourceSwrState<number, string>,
     row: TRow,
     fields: { args?: number | null; data?: string | null; dataArgs?: number | null; error?: unknown } = {},
 ): void {
@@ -98,10 +98,10 @@ const NO_PLACEHOLDER: TPlaceholderImpl = () => null;
 
 const _effects: Array<{ unsubscribe: () => void }> = [];
 
-function observe(clutch: IResourceClutch<number, string>): () => TResourceClutchState<number, string> {
-    let latest!: TResourceClutchState<number, string>;
+function observe(swr: IResourceSwr<number, string>): () => TResourceSwrState<number, string> {
+    let latest!: TResourceSwrState<number, string>;
     const eff = Signal.effect(() => {
-        latest = clutch.state$();
+        latest = swr.state$();
     });
     _effects.push(eff);
     return () => latest;
@@ -109,9 +109,9 @@ function observe(clutch: IResourceClutch<number, string>): () => TResourceClutch
 
 interface Harness {
     resource: Resource<number, string>;
-    clutch: IResourceClutch<number, string>;
+    swr: IResourceSwr<number, string>;
     /** Latest derived state, collected through a live effect. */
-    state: () => TResourceClutchState<number, string>;
+    state: () => TResourceSwrState<number, string>;
     placeholder: Mock<TPlaceholderImpl>;
     /** Swap the `placeholderData` implementation between steps of a scenario. */
     setPlaceholder: (impl: TPlaceholderImpl) => void;
@@ -145,12 +145,12 @@ function harness(options: { placeholder?: TPlaceholderImpl | false } = {}): Harn
         ...(options.placeholder === false ? {} : { placeholderData: placeholder }),
     });
 
-    const clutch = resource.createClutch();
-    const state = observe(clutch);
+    const swr = resource.createSwr();
+    const state = observe(swr);
 
     return {
         resource,
-        clutch,
+        swr,
         state,
         placeholder,
         setPlaceholder: (next) => {
@@ -179,21 +179,21 @@ async function driveTo(t: Harness, row: TRow): Promise<void> {
             return;
         case 2:
         case 3:
-            t.clutch.switch(1);
-            t.clutch.start();
+            t.swr.switch(1);
+            t.swr.start();
             return;
         case 5:
-            t.clutch.switch(1);
-            t.clutch.start();
+            t.swr.switch(1);
+            t.swr.start();
             await t.ok("A1");
             return;
         case 4:
             await driveTo(t, 5);
-            t.clutch.switch(2);
+            t.swr.switch(2);
             return;
         case 6:
             await driveTo(t, 5);
-            t.clutch.invalidate();
+            t.swr.invalidate();
             return;
         case 7:
         case 13:
@@ -211,15 +211,15 @@ async function driveTo(t: Harness, row: TRow): Promise<void> {
         case 10:
         case 14:
             await driveTo(t, 7);
-            t.clutch.retry();
+            t.swr.retry();
             return;
         case 11:
             await driveTo(t, 8);
-            t.clutch.retry();
+            t.swr.retry();
             return;
         case 12:
             await driveTo(t, 9);
-            t.clutch.retry();
+            t.swr.retry();
             return;
     }
 }
@@ -237,7 +237,7 @@ afterEach(() => {
 
 // ==================== Matrix rows ====================
 
-describe("ResourceClutch — matrix rows", () => {
+describe("ResourceSwr — matrix rows", () => {
     it("row 1 — SKIP / no args: idle · none", async () => {
         const t = harness();
         await driveTo(t, 1);
@@ -325,7 +325,7 @@ describe("ResourceClutch — matrix rows", () => {
 
 // ==================== Transition edges (settle) ====================
 
-describe("ResourceClutch — settle edges", () => {
+describe("ResourceSwr — settle edges", () => {
     it("2 → 5: ok", async () => {
         const t = harness({ placeholder: false });
         await driveTo(t, 2);
@@ -441,13 +441,13 @@ describe("ResourceClutch — settle edges", () => {
 
 // ==================== Transition edges (retry) ====================
 
-describe("ResourceClutch — retry edges", () => {
+describe("ResourceSwr — retry edges", () => {
     it("7 → 10: retry keeps the failure on screen", async () => {
         const t = harness({ placeholder: false });
         await driveTo(t, 7);
         const before = t.runs();
 
-        t.clutch.retry();
+        t.swr.retry();
 
         expect(t.runs()).toBe(before + 1);
         expectRow(t.state(), 10, { args: 1, error: FAIL_1 });
@@ -458,7 +458,7 @@ describe("ResourceClutch — retry edges", () => {
         await driveTo(t, 8);
         const before = t.runs();
 
-        t.clutch.retry();
+        t.swr.retry();
 
         expect(t.runs()).toBe(before + 1);
         expectRow(t.state(), 11, { args: 2, data: "A1", dataArgs: 1, error: FAIL_1 });
@@ -469,7 +469,7 @@ describe("ResourceClutch — retry edges", () => {
         await driveTo(t, 9);
         const before = t.runs();
 
-        t.clutch.retry();
+        t.swr.retry();
 
         expect(t.runs()).toBe(before + 1);
         expectRow(t.state(), 12, { args: 1, data: "A1", dataArgs: 1, error: FAIL_1 });
@@ -480,7 +480,7 @@ describe("ResourceClutch — retry edges", () => {
         await driveTo(t, 13);
         const before = t.runs();
 
-        t.clutch.retry();
+        t.swr.retry();
 
         expect(t.runs()).toBe(before + 1);
         expectRow(t.state(), 14, { args: 1, data: "ph-1", error: FAIL_1 });
@@ -489,13 +489,13 @@ describe("ResourceClutch — retry edges", () => {
 
 // ==================== Transition edges (invalidate) ====================
 
-describe("ResourceClutch — invalidate edges", () => {
+describe("ResourceSwr — invalidate edges", () => {
     it("5 → 6: invalidation of fresh data", async () => {
         const t = harness();
         await driveTo(t, 5);
         const before = t.runs();
 
-        t.clutch.invalidate();
+        t.swr.invalidate();
 
         expect(t.runs()).toBe(before + 1);
         expectRow(t.state(), 6, { args: 1, data: "A1", dataArgs: 1 });
@@ -506,7 +506,7 @@ describe("ResourceClutch — invalidate edges", () => {
         await driveTo(t, 8);
         const before = t.runs();
 
-        t.clutch.invalidate();
+        t.swr.invalidate();
 
         expect(t.runs()).toBe(before + 1);
         expectRow(t.state(), 4, { args: 2, data: "A1", dataArgs: 1 });
@@ -517,7 +517,7 @@ describe("ResourceClutch — invalidate edges", () => {
         await driveTo(t, 9);
         const before = t.runs();
 
-        t.clutch.invalidate();
+        t.swr.invalidate();
 
         expect(t.runs()).toBe(before + 1);
         expectRow(t.state(), 6, { args: 1, data: "A1", dataArgs: 1 });
@@ -529,7 +529,7 @@ describe("ResourceClutch — invalidate edges", () => {
         const before = t.runs();
         const placeholderCalls = t.placeholder.mock.calls.length;
 
-        t.clutch.invalidate();
+        t.swr.invalidate();
 
         expect(t.runs()).toBe(before + 1);
         // The memo survives: the option is not consulted a second time.
@@ -540,12 +540,12 @@ describe("ResourceClutch — invalidate edges", () => {
 
 // ==================== Undrawn edges: warn + no-op ====================
 
-describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
+describe("ResourceSwr — undrawn edges are a warn + no-op", () => {
     const RETRY_ROWS: TRow[] = [2, 3, 4, 5, 6, 10, 11, 12, 14];
     // The pending rows: a run is in flight. `invalidate()` is not an undrawn
     // edge there — it applies the resource's in-flight policy (`cancel` by
     // default: the run restarts, the row stays). Row 7 is rejected by the
-    // clutch, not by the entry: the entry cannot tell rows 7 / 8 / 13 apart,
+    // SWR, not by the entry: the entry cannot tell rows 7 / 8 / 13 apart,
     // they are all `error`.
     const IN_FLIGHT_ROWS: TRow[] = [2, 3, 4, 6, 10, 11, 12, 14];
 
@@ -586,7 +586,7 @@ describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
         warn.mockClear();
         const before = t.runs();
 
-        expect(() => t.clutch.retry()).not.toThrow();
+        expect(() => t.swr.retry()).not.toThrow();
 
         expect(warn).toHaveBeenCalledTimes(1);
         expect(t.runs()).toBe(before);
@@ -601,7 +601,7 @@ describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
             warn.mockClear();
             const before = t.runs();
 
-            expect(() => t.clutch.invalidate()).not.toThrow();
+            expect(() => t.swr.invalidate()).not.toThrow();
 
             expect(warn).not.toHaveBeenCalled();
             expect(t.runs()).toBe(before + 1);
@@ -617,7 +617,7 @@ describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
             warn.mockClear();
             const before = t.runs();
 
-            expect(() => t.clutch.invalidate({ inFlight: "trail" })).not.toThrow();
+            expect(() => t.swr.invalidate({ inFlight: "trail" })).not.toThrow();
 
             expect(warn).not.toHaveBeenCalled();
             expect(t.runs()).toBe(before);
@@ -633,7 +633,7 @@ describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
             warn.mockClear();
             const before = t.runs();
 
-            expect(() => t.clutch.invalidate({ inFlight: "join" })).not.toThrow();
+            expect(() => t.swr.invalidate({ inFlight: "join" })).not.toThrow();
 
             expect(warn).not.toHaveBeenCalled();
             expect(t.runs()).toBe(before);
@@ -641,21 +641,21 @@ describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
         },
     );
 
-    it("invalidate() from row 7 is rejected by the clutch, while retry() (7 → 10) still works", async () => {
+    it("invalidate() from row 7 is rejected by the SWR, while retry() (7 → 10) still works", async () => {
         const t = harness({ placeholder: false });
         await driveTo(t, 7);
         warn.mockClear();
         const before = t.runs();
 
-        t.clutch.invalidate();
+        t.swr.invalidate();
 
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(String(warn.mock.calls[0]?.[0])).toContain("[ResourceClutch]");
+        expect(String(warn.mock.calls[0]?.[0])).toContain("[ResourceSwr]");
         expect(t.runs()).toBe(before);
         expectRow(t.state(), 7, { args: 1, error: FAIL_1 });
 
         warn.mockClear();
-        t.clutch.retry();
+        t.swr.retry();
 
         expect(warn).not.toHaveBeenCalled();
         expect(t.runs()).toBe(before + 1);
@@ -666,14 +666,14 @@ describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
         const previous = harness();
         await driveTo(previous, 8);
         warn.mockClear();
-        previous.clutch.invalidate();
+        previous.swr.invalidate();
         expect(warn).not.toHaveBeenCalled();
         expectRow(previous.state(), 4, { args: 2, data: "A1", dataArgs: 1 });
 
         const placeholder = harness({ placeholder: ALWAYS_PLACEHOLDER });
         await driveTo(placeholder, 13);
         warn.mockClear();
-        placeholder.clutch.invalidate();
+        placeholder.swr.invalidate();
         expect(warn).not.toHaveBeenCalled();
         expectRow(placeholder.state(), 3, { args: 1, data: "ph-1" });
     });
@@ -683,8 +683,8 @@ describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
         await driveTo(t, 1);
         warn.mockClear();
 
-        expect(() => t.clutch.retry()).not.toThrow();
-        expect(() => t.clutch.invalidate()).not.toThrow();
+        expect(() => t.swr.retry()).not.toThrow();
+        expect(() => t.swr.invalidate()).not.toThrow();
 
         expect(warn).not.toHaveBeenCalled();
         expect(t.runs()).toBe(0);
@@ -694,7 +694,7 @@ describe("ResourceClutch — undrawn edges are a warn + no-op", () => {
 
 // ==================== Args change (new args not in cache) ====================
 
-describe("ResourceClutch — args change, new args not in cache", () => {
+describe("ResourceSwr — args change, new args not in cache", () => {
     const NEW_ARGS = 99;
 
     describe("from rows 1, 2, 7, 10 (nothing held)", () => {
@@ -705,8 +705,8 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             await driveTo(t, row);
             t.setPlaceholder(ALWAYS_PLACEHOLDER);
 
-            t.clutch.switch(NEW_ARGS);
-            t.clutch.start();
+            t.swr.switch(NEW_ARGS);
+            t.swr.start();
 
             expectRow(t.state(), 3, { args: NEW_ARGS, data: `ph-${NEW_ARGS}` });
         });
@@ -715,8 +715,8 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             const t = harness();
             await driveTo(t, row);
 
-            t.clutch.switch(NEW_ARGS);
-            t.clutch.start();
+            t.swr.switch(NEW_ARGS);
+            t.swr.start();
 
             expectRow(t.state(), 2, { args: NEW_ARGS });
         });
@@ -725,8 +725,8 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             const t = harness({ placeholder: false });
             await driveTo(t, row);
 
-            t.clutch.switch(NEW_ARGS);
-            t.clutch.start();
+            t.swr.switch(NEW_ARGS);
+            t.swr.start();
 
             expectRow(t.state(), 2, { args: NEW_ARGS });
         });
@@ -746,16 +746,16 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             await driveTo(t, 5);
             t.setPlaceholder(ALWAYS_PLACEHOLDER);
             // From row 5 the same scripts land on the placeholder rows for args 2.
-            t.clutch.switch(2);
+            t.swr.switch(2);
             if (row === 13 || row === 14) await t.fail(FAIL_1);
-            if (row === 14) t.clutch.retry();
+            if (row === 14) t.swr.retry();
         }
 
         it.each(SOURCES)("row %i → 3 when placeholderData returns { data }", async (row) => {
             const t = harness();
             await withoutPrevious(t, row);
 
-            t.clutch.switch(NEW_ARGS);
+            t.swr.switch(NEW_ARGS);
 
             expectRow(t.state(), 3, { args: NEW_ARGS, data: `ph-${NEW_ARGS}` });
         });
@@ -766,7 +766,7 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             expect(t.state().dataSource).toBe(MATRIX[row].dataSource);
             t.setPlaceholder(NO_PLACEHOLDER);
 
-            t.clutch.switch(NEW_ARGS);
+            t.swr.switch(NEW_ARGS);
 
             expectRow(t.state(), 4, { args: NEW_ARGS, data: "A1", dataArgs: 1 });
         });
@@ -776,7 +776,7 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             await withoutPrevious(t, row);
             t.setPlaceholder(NO_PLACEHOLDER);
 
-            t.clutch.switch(NEW_ARGS);
+            t.swr.switch(NEW_ARGS);
 
             expectRow(t.state(), 2, { args: NEW_ARGS });
         });
@@ -790,7 +790,7 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             await driveTo(t, row);
             t.setPlaceholder(ALWAYS_PLACEHOLDER);
 
-            t.clutch.switch(NEW_ARGS);
+            t.swr.switch(NEW_ARGS);
 
             expectRow(t.state(), 3, { args: NEW_ARGS, data: `ph-${NEW_ARGS}` });
         });
@@ -799,7 +799,7 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             const t = harness();
             await driveTo(t, row);
 
-            t.clutch.switch(NEW_ARGS);
+            t.swr.switch(NEW_ARGS);
 
             expectRow(t.state(), 4, { args: NEW_ARGS, data: "A1", dataArgs: 1 });
         });
@@ -808,7 +808,7 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             const t = harness({ placeholder: false });
             await driveTo(t, row);
 
-            t.clutch.switch(NEW_ARGS);
+            t.swr.switch(NEW_ARGS);
 
             expectRow(t.state(), 4, { args: NEW_ARGS, data: "A1", dataArgs: 1 });
         });
@@ -823,7 +823,7 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             await t.ok("A2");
             t.placeholder.mockClear();
 
-            t.clutch.switch(2);
+            t.swr.switch(2);
 
             expectRow(t.state(), 5, { args: 2, data: "A2", dataArgs: 2 });
             expect(t.placeholder).not.toHaveBeenCalled();
@@ -838,7 +838,7 @@ describe("ResourceClutch — args change, new args not in cache", () => {
             t.resource.invalidate(2);
             t.placeholder.mockClear();
 
-            t.clutch.switch(2);
+            t.swr.switch(2);
 
             expectRow(t.state(), 6, { args: 2, data: "A2", dataArgs: 2 });
             expect(t.placeholder).not.toHaveBeenCalled();
@@ -848,10 +848,10 @@ describe("ResourceClutch — args change, new args not in cache", () => {
 
 // ==================== Invariants ====================
 
-describe("ResourceClutch — invariants", () => {
+describe("ResourceSwr — invariants", () => {
     const ALL_ROWS = Object.keys(MATRIX).map(Number) as TRow[];
 
-    async function stateOf(row: TRow): Promise<TResourceClutchState<number, string>> {
+    async function stateOf(row: TRow): Promise<TResourceSwrState<number, string>> {
         const t = harness({
             placeholder: row === 3 || row === 13 || row === 14 ? ALWAYS_PLACEHOLDER : NO_PLACEHOLDER,
         });
@@ -908,15 +908,15 @@ describe("ResourceClutch — invariants", () => {
 
 // ==================== whenSettled ====================
 //
-// Settled ⇔ the clutch has something to render (`hasData`) or failed with
+// Settled ⇔ the SWR has something to render (`hasData`) or failed with
 // nothing to show (`status === "error"`). Rows 1, 2 and 10 are the only
 // unsettled ones.
 
-describe("ResourceClutch.whenSettled", () => {
+describe("ResourceSwr.whenSettled", () => {
     it("stays pending on rows 1, 2 and 10 and resolves once data arrives", async () => {
         const t = harness({ placeholder: false });
         let settled = false;
-        void t.clutch.whenSettled().then(() => {
+        void t.swr.whenSettled().then(() => {
             settled = true;
         });
 
@@ -932,19 +932,19 @@ describe("ResourceClutch.whenSettled", () => {
     it("resolves on an error with nothing to show (row 7)", async () => {
         const t = harness({ placeholder: false });
         await driveTo(t, 7);
-        await expect(t.clutch.whenSettled()).resolves.toBeUndefined();
+        await expect(t.swr.whenSettled()).resolves.toBeUndefined();
     });
 
     it("resolves on a placeholder (row 3) — there is something to render", async () => {
         const t = harness({ placeholder: ALWAYS_PLACEHOLDER });
         await driveTo(t, 3);
-        await expect(t.clutch.whenSettled()).resolves.toBeUndefined();
+        await expect(t.swr.whenSettled()).resolves.toBeUndefined();
     });
 
     it("resolves while switching over previous data (row 4)", async () => {
         const t = harness();
         await driveTo(t, 4);
-        await expect(t.clutch.whenSettled()).resolves.toBeUndefined();
+        await expect(t.swr.whenSettled()).resolves.toBeUndefined();
     });
 
     describe("keeps the entry for 5 s after a settle", () => {
@@ -954,10 +954,10 @@ describe("ResourceClutch.whenSettled", () => {
                 serializeArgs: stableStringify as (args: number) => string,
                 queryFn,
             });
-            const clutch = resource.createClutch();
-            clutch.switch(1);
-            clutch.start();
-            return { resource, settled: clutch.whenSettled() };
+            const swr = resource.createSwr();
+            swr.switch(1);
+            swr.start();
+            return { resource, settled: swr.whenSettled() };
         }
 
         beforeEach(() => {
@@ -1026,9 +1026,9 @@ describe("ResourceClutch.whenSettled", () => {
                 queryFn: async (n) => `d-${n}`,
             });
             await resource.ensure(1);
-            const clutch = resource.createClutch();
-            clutch.switch(1);
-            await clutch.whenSettled({ waitForDone: true });
+            const swr = resource.createSwr();
+            swr.switch(1);
+            await swr.whenSettled({ waitForDone: true });
 
             await vi.advanceTimersByTimeAsync(4999);
             expect(resource.getEntry(1)?.isMelting).toBe(true);
@@ -1042,7 +1042,7 @@ describe("ResourceClutch.whenSettled", () => {
         await driveTo(t, 10);
 
         let settled = false;
-        void t.clutch.whenSettled().then(() => {
+        void t.swr.whenSettled().then(() => {
             settled = true;
         });
         await flushMicrotasks();
@@ -1066,7 +1066,7 @@ describe("ResourceClutch.whenSettled", () => {
             const t = harness({ placeholder });
             await driveTo(t, row);
 
-            const settled = track(t.clutch.whenSettled({ waitForDone: true }));
+            const settled = track(t.swr.whenSettled({ waitForDone: true }));
             await flushMicrotasks();
             expect(settled()).toBe(false);
 
@@ -1077,39 +1077,39 @@ describe("ResourceClutch.whenSettled", () => {
 
         it("resolves at once on idle — no args or after SKIP (row 1)", async () => {
             const t = harness();
-            await expect(t.clutch.whenSettled({ waitForDone: true })).resolves.toBeUndefined();
+            await expect(t.swr.whenSettled({ waitForDone: true })).resolves.toBeUndefined();
 
             await driveTo(t, 5);
-            t.clutch.switch(SKIP);
-            await expect(t.clutch.whenSettled({ waitForDone: true })).resolves.toBeUndefined();
+            t.swr.switch(SKIP);
+            await expect(t.swr.whenSettled({ waitForDone: true })).resolves.toBeUndefined();
         });
 
         it("resolves on an error (row 8)", async () => {
             const t = harness();
             await driveTo(t, 8);
-            await expect(t.clutch.whenSettled({ waitForDone: true })).resolves.toBeUndefined();
+            await expect(t.swr.whenSettled({ waitForDone: true })).resolves.toBeUndefined();
         });
 
         it("caches its promise apart from the Suspense one", async () => {
             const t = harness();
             await driveTo(t, 4);
 
-            const done = t.clutch.whenSettled({ waitForDone: true });
-            expect(t.clutch.whenSettled({ waitForDone: true })).toBe(done);
-            expect(t.clutch.whenSettled()).not.toBe(done);
+            const done = t.swr.whenSettled({ waitForDone: true });
+            expect(t.swr.whenSettled({ waitForDone: true })).toBe(done);
+            expect(t.swr.whenSettled()).not.toBe(done);
         });
     });
 });
 
 // ==================== start / switch / SKIP ====================
 
-describe("ResourceClutch.start(args)", () => {
+describe("ResourceSwr.start(args)", () => {
     it("idle → pending → success", async () => {
         const t = harness();
         expectRow(t.state(), 1);
 
-        t.clutch.switch(1);
-        t.clutch.start();
+        t.swr.switch(1);
+        t.swr.start();
         expectRow(t.state(), 2, { args: 1 });
 
         await t.ok("A1");
@@ -1117,10 +1117,10 @@ describe("ResourceClutch.start(args)", () => {
     });
 });
 
-describe("ResourceClutch.switch(args)", () => {
+describe("ResourceSwr.switch(args)", () => {
     it("does not start a fetch (lazy)", async () => {
         const t = harness();
-        t.clutch.switch(1);
+        t.swr.switch(1);
         await flushMicrotasks();
         expect(t.runs()).toBe(0);
         expectRow(t.state(), 1);
@@ -1131,7 +1131,7 @@ describe("ResourceClutch.switch(args)", () => {
         t.resource.getEntry(1, true);
         await t.ok("A1");
 
-        t.clutch.switch(1);
+        t.swr.switch(1);
         expectRow(t.state(), 5, { args: 1, data: "A1", dataArgs: 1 });
     });
 
@@ -1139,7 +1139,7 @@ describe("ResourceClutch.switch(args)", () => {
         const t = harness();
         await driveTo(t, 5);
 
-        t.clutch.switch(1);
+        t.swr.switch(1);
         await flushMicrotasks();
 
         expect(t.runs()).toBe(1);
@@ -1147,12 +1147,12 @@ describe("ResourceClutch.switch(args)", () => {
     });
 });
 
-describe("ResourceClutch.switch(SKIP)", () => {
+describe("ResourceSwr.switch(SKIP)", () => {
     it("resets to row 1", async () => {
         const t = harness();
         await driveTo(t, 5);
 
-        t.clutch.switch(SKIP);
+        t.swr.switch(SKIP);
         expectRow(t.state(), 1);
     });
 
@@ -1160,22 +1160,22 @@ describe("ResourceClutch.switch(SKIP)", () => {
         const t = harness();
         await driveTo(t, 5);
 
-        t.clutch.switch(SKIP);
-        t.clutch.switch(2);
+        t.swr.switch(SKIP);
+        t.swr.switch(2);
 
         expectRow(t.state(), 2, { args: 2 });
     });
 
-    it("drops adopted previous data on a clutch that tracks no args yet", async () => {
+    it("drops adopted previous data on an SWR that tracks no args yet", async () => {
         const t = harness();
         await driveTo(t, 5);
 
-        // The React hooks' sequence: a clutch per args adopts from the committed one.
-        const skipped = t.resource.createClutch();
-        skipped.adoptPrevious(t.clutch);
+        // The React hooks' sequence: an SWR per args adopts from the committed one.
+        const skipped = t.resource.createSwr();
+        skipped.adoptPrevious(t.swr);
         skipped.switch(SKIP, { markPending: true });
 
-        const next = t.resource.createClutch();
+        const next = t.resource.createSwr();
         const nextState = observe(next);
         next.adoptPrevious(skipped);
         next.switch(2, { markPending: true });
@@ -1184,15 +1184,15 @@ describe("ResourceClutch.switch(SKIP)", () => {
     });
 });
 
-describe("ResourceClutch.switch() then start()", () => {
+describe("ResourceSwr.switch() then start()", () => {
     it("transitions from lazy to eager (triggers the fetch)", async () => {
         const t = harness();
 
-        t.clutch.switch(1);
+        t.swr.switch(1);
         await flushMicrotasks();
         expect(t.runs()).toBe(0);
 
-        t.clutch.start();
+        t.swr.start();
         expect(t.runs()).toBe(1);
 
         await t.ok("A1");
@@ -1202,13 +1202,13 @@ describe("ResourceClutch.switch() then start()", () => {
 
 // ==================== SWR across multiple args changes ====================
 
-describe("ResourceClutch SWR", () => {
+describe("ResourceSwr SWR", () => {
     it("dataArgs keeps pointing at the surviving previous entry across several args changes", async () => {
         const t = harness();
         await driveTo(t, 5);
 
-        t.clutch.switch(2);
-        t.clutch.switch(3);
+        t.swr.switch(2);
+        t.swr.switch(3);
         expectRow(t.state(), 4, { args: 3, data: "A1", dataArgs: 1 });
 
         // Settle the run of args 2 first — it is not the tracked one anymore.
@@ -1223,13 +1223,13 @@ describe("ResourceClutch SWR", () => {
         const t = harness();
         await driveTo(t, 5);
 
-        t.clutch.switch(2);
+        t.swr.switch(2);
         expectRow(t.state(), 4, { args: 2, data: "A1", dataArgs: 1 });
 
         await t.ok("A2");
         expectRow(t.state(), 5, { args: 2, data: "A2", dataArgs: 2 });
 
-        t.clutch.invalidate();
+        t.swr.invalidate();
         expectRow(t.state(), 6, { args: 2, data: "A2", dataArgs: 2 });
 
         await t.ok("A2-v2");
@@ -1239,68 +1239,68 @@ describe("ResourceClutch SWR", () => {
 
 // ==================== adoptPrevious ====================
 
-describe("ResourceClutch.adoptPrevious", () => {
-    it("hands the previous data over to a successor clutch (row 4)", async () => {
+describe("ResourceSwr.adoptPrevious", () => {
+    it("hands the previous data over to a successor SWR (row 4)", async () => {
         const t = harness();
         await driveTo(t, 5);
 
-        const next = t.resource.createClutch();
+        const next = t.resource.createSwr();
         const nextState = observe(next);
-        next.adoptPrevious(t.clutch);
+        next.adoptPrevious(t.swr);
         next.switch(2, { markPending: true });
 
         expectRow(nextState(), 4, { args: 2, data: "A1", dataArgs: 1 });
     });
 
-    it("ignores a source that is not a ResourceClutch", () => {
+    it("ignores a source that is not a ResourceSwr", () => {
         const t = harness();
-        const next = t.resource.createClutch();
+        const next = t.resource.createSwr();
         const nextState = observe(next);
 
-        next.adoptPrevious({} as IResourceClutch<number, string>);
+        next.adoptPrevious({} as IResourceSwr<number, string>);
 
         expectRow(nextState(), 1);
     });
 });
 
-describe("ResourceClutch.args", () => {
+describe("ResourceSwr.args", () => {
     it("the args of the last switch, null before it and after SKIP", () => {
         const t = harness();
 
-        expect(t.clutch.args).toBeNull();
-        t.clutch.switch(1);
-        expect(t.clutch.args).toBe(1);
-        t.clutch.switch(SKIP);
-        expect(t.clutch.args).toBeNull();
+        expect(t.swr.args).toBeNull();
+        t.swr.switch(1);
+        expect(t.swr.args).toBe(1);
+        t.swr.switch(SKIP);
+        expect(t.swr.args).toBeNull();
     });
 });
 
 // ==================== dispose / reset ====================
 
-describe("ResourceClutch dispose", () => {
+describe("ResourceSwr dispose", () => {
     it("stops tracking after the effect is unsubscribed", async () => {
         const t = harness();
         const statuses: string[] = [];
         const eff = Signal.effect(() => {
-            statuses.push(t.clutch.state$().status);
+            statuses.push(t.swr.state$().status);
         });
         _effects.push(eff);
 
-        t.clutch.switch(1);
-        t.clutch.start();
+        t.swr.switch(1);
+        t.swr.start();
         await t.ok("A1");
         const countBefore = statuses.length;
 
         eff.unsubscribe();
 
-        t.clutch.switch(2);
+        t.swr.switch(2);
         await flushMicrotasks();
         expect(statuses.length).toBe(countBefore);
     });
 });
 
-describe("ResourceClutch reset() on active clutch (regression)", () => {
-    it("resource.reset() while the clutch is subscribed does not cause an infinite loop", async () => {
+describe("ResourceSwr reset() on active SWR (regression)", () => {
+    it("resource.reset() while the SWR is subscribed does not cause an infinite loop", async () => {
         const t = harness();
         await driveTo(t, 5);
         expect(t.runs()).toBe(1);
@@ -1318,13 +1318,13 @@ describe("ResourceClutch reset() on active clutch (regression)", () => {
 
 // ==================== Non-last entry removal (N1 regression) ====================
 //
-// The clutch holds its tracked entry through `current$` (a getEntry$ signal). When
-// the tracked entry is NOT the last one created and is removed while the clutch is
+// The SWR holds its tracked entry through `current$` (a getEntry$ signal). When
+// the tracked entry is NOT the last one created and is removed while the SWR is
 // unmounted (state$ read only via peek — no live subscription), current$ must stop
 // yielding the completed entry, or every reader of `entry.state$.peek()` hits a
 // disposed state and throws "No value emitted".
 
-describe("ResourceClutch — non-last entry removal (N1 regression)", () => {
+describe("ResourceSwr — non-last entry removal (N1 regression)", () => {
     function twoEntryResource() {
         const resource = new Resource<number, string>({
             retentionTime: false,
@@ -1340,14 +1340,14 @@ describe("ResourceClutch — non-last entry removal (N1 regression)", () => {
         resource.getEntry(2, true);
         await flushMicrotasks();
 
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        expect(clutch.state$.peek().data).toBe("d-1"); // prime current$ with the live entry
+        const swr = resource.createSwr();
+        swr.switch(1);
+        expect(swr.state$.peek().data).toBe("d-1"); // prime current$ with the live entry
 
         resource.getEntry(1)!.complete();
         await flushMicrotasks();
 
-        expect(() => clutch.switch(3)).not.toThrow();
+        expect(() => swr.switch(3)).not.toThrow();
     });
 
     it("retry()/invalidate() are no-throw no-ops when the tracked NON-last entry was removed", async () => {
@@ -1356,15 +1356,15 @@ describe("ResourceClutch — non-last entry removal (N1 regression)", () => {
         resource.getEntry(2, true);
         await flushMicrotasks();
 
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        expect(clutch.state$.peek().data).toBe("d-1");
+        const swr = resource.createSwr();
+        swr.switch(1);
+        expect(swr.state$.peek().data).toBe("d-1");
 
         resource.getEntry(1)!.complete();
         await flushMicrotasks();
 
-        expect(() => clutch.retry()).not.toThrow();
-        expect(() => clutch.invalidate()).not.toThrow();
+        expect(() => swr.retry()).not.toThrow();
+        expect(() => swr.invalidate()).not.toThrow();
     });
 
     it("reading state$ does not throw after the tracked NON-last entry is removed", async () => {
@@ -1373,24 +1373,24 @@ describe("ResourceClutch — non-last entry removal (N1 regression)", () => {
         resource.getEntry(2, true);
         await flushMicrotasks();
 
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        expect(clutch.state$.peek().data).toBe("d-1");
+        const swr = resource.createSwr();
+        swr.switch(1);
+        expect(swr.state$.peek().data).toBe("d-1");
 
         resource.getEntry(1)!.complete();
         await flushMicrotasks();
 
-        expect(() => clutch.state$.peek()).not.toThrow();
+        expect(() => swr.state$.peek()).not.toThrow();
     });
 });
 
 // ==================== Stale re-create on rapid args change (microtask) ====================
 //
 // _deriveState schedules a deferred re-create — queueMicrotask(getEntry(tracking.keyed, true)) —
-// when the clutch is started and its tracked entry is absent (evicted-while-tracked). If args
+// when the SWR is started and its tracked entry is absent (evicted-while-tracked). If args
 // advance within the SAME tick before the microtask fires, the stale key must NOT be re-created.
 
-describe("ResourceClutch — stale re-trigger on rapid args change (microtask)", () => {
+describe("ResourceSwr — stale re-trigger on rapid args change (microtask)", () => {
     function evictableResource() {
         return new Resource<number, string>({
             retentionTime: false,
@@ -1405,19 +1405,19 @@ describe("ResourceClutch — stale re-trigger on rapid args change (microtask)",
         resource.getEntry(2, true);
         await flushMicrotasks();
 
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        clutch.start();
-        expect(clutch.state$.peek().status).toBe("success");
+        const swr = resource.createSwr();
+        swr.switch(1);
+        swr.start();
+        expect(swr.state$.peek().status).toBe("success");
 
         resource.getEntry(1)!.complete();
         await flushMicrotasks();
 
         const createSpy = vi.spyOn(resource, "getEntry");
 
-        expect(clutch.state$.peek().status).toBe("pending");
+        expect(swr.state$.peek().status).toBe("pending");
 
-        clutch.switch(3);
+        swr.switch(3);
         await flushMicrotasks();
 
         const staleCalls = createSpy.mock.calls.filter(
@@ -1432,10 +1432,10 @@ describe("ResourceClutch — stale re-trigger on rapid args change (microtask)",
         resource.getEntry(2, true);
         await flushMicrotasks();
 
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        clutch.start();
-        const state = observe(clutch);
+        const swr = resource.createSwr();
+        swr.switch(1);
+        swr.start();
+        const state = observe(swr);
         expect(state().status).toBe("success");
 
         const createSpy = vi.spyOn(resource, "getEntry");
@@ -1450,7 +1450,7 @@ describe("ResourceClutch — stale re-trigger on rapid args change (microtask)",
     });
 });
 
-describe("ResourceClutch — a read inside a batch", () => {
+describe("ResourceSwr — a read inside a batch", () => {
     it("does not hold an entry the batch switches away from, nor revalidate it", async () => {
         const calls: number[] = [];
         const resource = new Resource<number, string>({
@@ -1469,14 +1469,14 @@ describe("ResourceClutch — a read inside a batch", () => {
         resource.invalidate(2);
         calls.length = 0;
 
-        const clutch = resource.createClutch();
-        clutch.start();
-        observe(clutch);
+        const swr = resource.createSwr();
+        swr.start();
+        observe(swr);
 
         Batcher.run(() => {
-            clutch.switch(1);
-            clutch.state$.peek();
-            clutch.switch(2);
+            swr.switch(1);
+            swr.state$.peek();
+            swr.switch(2);
         });
         await flushMicrotasks();
 
@@ -1486,12 +1486,12 @@ describe("ResourceClutch — a read inside a batch", () => {
 
 // ==================== Entry creation only while observed ====================
 //
-// A started clutch whose entry is missing re-creates it in a microtask. Nobody
-// holds an entry created for a clutch that is not observed, and an entry that
-// was never held never expires — so the clutch creates it only while its
+// A started SWR whose entry is missing re-creates it in a microtask. Nobody
+// holds an entry created for an SWR that is not observed, and an entry that
+// was never held never expires — so the SWR creates it only while its
 // state$ has subscribers.
 
-describe("ResourceClutch — a read before the subscription, on an entry marked while nobody held it", () => {
+describe("ResourceSwr — a read before the subscription, on an entry marked while nobody held it", () => {
     /** An entry of args 5 settled through `ensure` — nobody holds it afterwards. */
     async function settledEntry(t: Harness, outcome: "ok" | "fail"): Promise<void> {
         const loaded = t.resource.ensure(5).catch(() => {});
@@ -1501,10 +1501,10 @@ describe("ResourceClutch — a read before the subscription, on an entry marked 
         expect(t.resource.getEntry(5)!.isMelting).toBe(true);
     }
 
-    function coldClutch(t: Harness): IResourceClutch<number, string> {
-        const clutch = t.resource.createClutch();
-        clutch.switch(5, { markPending: true });
-        return clutch;
+    function coldSwr(t: Harness): IResourceSwr<number, string> {
+        const swr = t.resource.createSwr();
+        swr.switch(5, { markPending: true });
+        return swr;
     }
 
     it("reports the re-query the subscription starts: success → row 6", async () => {
@@ -1512,12 +1512,12 @@ describe("ResourceClutch — a read before the subscription, on an entry marked 
         await settledEntry(t, "ok");
         t.resource.invalidate(5);
 
-        const clutch = coldClutch(t);
-        expectRow(clutch.state$.peek(), 6, { args: 5, data: "E5", dataArgs: 5 });
+        const swr = coldSwr(t);
+        expectRow(swr.state$.peek(), 6, { args: 5, data: "E5", dataArgs: 5 });
         // The read itself starts nothing.
         expect(t.runs()).toBe(1);
 
-        const state = observe(clutch);
+        const state = observe(swr);
         expect(t.runs()).toBe(2);
         expectRow(state(), 6, { args: 5, data: "E5", dataArgs: 5 });
     });
@@ -1527,11 +1527,11 @@ describe("ResourceClutch — a read before the subscription, on an entry marked 
         await settledEntry(t, "fail");
         t.resource.invalidate(5);
 
-        const clutch = coldClutch(t);
-        expectRow(clutch.state$.peek(), 2, { args: 5 });
+        const swr = coldSwr(t);
+        expectRow(swr.state$.peek(), 2, { args: 5 });
         expect(t.runs()).toBe(1);
 
-        const state = observe(clutch);
+        const state = observe(swr);
         expect(t.runs()).toBe(2);
         expectRow(state(), 2, { args: 5 });
     });
@@ -1542,13 +1542,13 @@ describe("ResourceClutch — a read before the subscription, on an entry marked 
         const t = harness();
         await settledEntry(t, "ok");
         t.resource.invalidate(5);
-        const ok = coldClutch(t) as ResourceClutch<number, string>;
+        const ok = coldSwr(t) as ResourceSwr<number, string>;
         expectRow(ok._serverState$.peek(), 5, { args: 5, data: "E5", dataArgs: 5 });
 
         const t2 = harness();
         await settledEntry(t2, "fail");
         t2.resource.invalidate(5);
-        const failed = coldClutch(t2) as ResourceClutch<number, string>;
+        const failed = coldSwr(t2) as ResourceSwr<number, string>;
         expectRow(failed._serverState$.peek(), 7, { args: 5, error: FAIL_1 });
 
         expect(t.runs()).toBe(1);
@@ -1556,7 +1556,7 @@ describe("ResourceClutch — a read before the subscription, on an entry marked 
     });
 });
 
-describe("ResourceClutch — creates entries only while observed", () => {
+describe("ResourceSwr — creates entries only while observed", () => {
     function expiringResource() {
         const queryFn = vi.fn(async (n: number) => `d-${n}`);
         const resource = new Resource<number, string>({
@@ -1577,11 +1577,11 @@ describe("ResourceClutch — creates entries only while observed", () => {
 
     it("an unsubscribe before the microtask creates no entry", async () => {
         const { resource, queryFn } = expiringResource();
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        clutch.start();
+        const swr = resource.createSwr();
+        swr.switch(1);
+        swr.start();
         const eff = Signal.effect(() => {
-            clutch.state$();
+            swr.state$();
         });
         await vi.advanceTimersByTimeAsync(0);
         expect(queryFn).toHaveBeenCalledTimes(1);
@@ -1596,18 +1596,18 @@ describe("ResourceClutch — creates entries only while observed", () => {
 
     it("a cold read of an expired entry creates no entry", async () => {
         const { resource, queryFn } = expiringResource();
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        clutch.start();
+        const swr = resource.createSwr();
+        swr.switch(1);
+        swr.start();
         const eff = Signal.effect(() => {
-            clutch.state$();
+            swr.state$();
         });
         await vi.advanceTimersByTimeAsync(0);
         eff.unsubscribe();
         await vi.advanceTimersByTimeAsync(100);
         expect(resource.getEntry(1)).toBeNull();
 
-        expect(clutch.state$.peek().status).toBe("pending");
+        expect(swr.state$.peek().status).toBe("pending");
         await vi.advanceTimersByTimeAsync(100);
 
         expect(resource.getEntry(1)).toBeNull();
@@ -1616,16 +1616,16 @@ describe("ResourceClutch — creates entries only while observed", () => {
 
     it("a subscription after a cold read creates the entry and holds it", async () => {
         const { resource, queryFn } = expiringResource();
-        const clutch = resource.createClutch();
-        clutch.switch(1);
-        clutch.start();
+        const swr = resource.createSwr();
+        swr.switch(1);
+        swr.start();
         expect(resource.getEntry(1)).not.toBeNull();
         resource.reset();
-        clutch.state$.peek();
+        swr.state$.peek();
         await vi.advanceTimersByTimeAsync(0);
         expect(resource.getEntry(1)).toBeNull();
 
-        const state = observe(clutch);
+        const state = observe(swr);
         await vi.advanceTimersByTimeAsync(100);
 
         expect(queryFn).toHaveBeenCalledTimes(2);
@@ -1636,14 +1636,14 @@ describe("ResourceClutch — creates entries only while observed", () => {
 
 // ==================== Started but unobserved: entries still expire ====================
 //
-// start() / switch() on a started clutch create the entry even with nobody
+// start() / switch() on a started SWR create the entry even with nobody
 // subscribed — but an entry nobody ever held never arms its retention timer,
 // so it would live forever. `_initiate` gives a brand-new entry a bridging
 // hold released on the next macrotask: it gets one retention cycle, while the
 // subscription a committed render is about to make still finds it alive under
 // `retentionTime: 0` (React posts the passive-effect task before that timer).
 
-describe("ResourceClutch — a started unobserved clutch lets its entries expire", () => {
+describe("ResourceSwr — a started unobserved SWR lets its entries expire", () => {
     function expiringResource() {
         const queryFn = vi.fn(async (n: number) => `d-${n}`);
         const resource = new Resource<number, string>({
@@ -1664,11 +1664,11 @@ describe("ResourceClutch — a started unobserved clutch lets its entries expire
 
     it("switch() leaves entries that expire by retentionTime", async () => {
         const { resource } = expiringResource();
-        const clutch = resource.createClutch();
-        clutch.start();
+        const swr = resource.createSwr();
+        swr.start();
 
-        for (let id = 1; id <= 3; id++) clutch.switch(id);
-        clutch.switch(4);
+        for (let id = 1; id <= 3; id++) swr.switch(id);
+        swr.switch(4);
 
         // Right after start the latest entry is alive — the bridging hold
         // covers the gap until a real consumer can subscribe.
@@ -1686,10 +1686,10 @@ describe("ResourceClutch — a started unobserved clutch lets its entries expire
 
     it("start() leaves an entry that expires by retentionTime", async () => {
         const { resource } = expiringResource();
-        const clutch = resource.createClutch();
-        clutch.switch(7);
-        clutch.start();
-        clutch.switch(8);
+        const swr = resource.createSwr();
+        swr.switch(7);
+        swr.start();
+        swr.switch(8);
 
         await vi.advanceTimersByTimeAsync(60_000);
 
@@ -1697,13 +1697,13 @@ describe("ResourceClutch — a started unobserved clutch lets its entries expire
         expect(resource.getState(8).status).toBe("idle");
     });
 
-    it("an observed clutch keeps its entry beyond retentionTime", async () => {
+    it("an observed SWR keeps its entry beyond retentionTime", async () => {
         const { resource } = expiringResource();
-        const clutch = resource.createClutch();
-        const state = observe(clutch);
+        const swr = resource.createSwr();
+        const state = observe(swr);
 
-        clutch.switch(1);
-        clutch.start();
+        swr.switch(1);
+        swr.start();
 
         await vi.advanceTimersByTimeAsync(60_000);
 
@@ -1714,15 +1714,15 @@ describe("ResourceClutch — a started unobserved clutch lets its entries expire
 
     it("switch() to other args releases the previous bridging hold at once", async () => {
         const { resource } = expiringResource();
-        const clutch = resource.createClutch();
-        clutch.start();
-        clutch.switch(1);
+        const swr = resource.createSwr();
+        swr.start();
+        swr.switch(1);
 
         const entry1 = resource.getEntry(1)!;
         // The bridging hold keeps the new entry active until the next macrotask.
         expect(entry1.isMelting).toBe(false);
 
-        clutch.switch(2);
+        swr.switch(2);
 
         // Initiating the next entry ended the first bridge immediately: the
         // entry's retention cycle is already armed.
@@ -1734,21 +1734,21 @@ describe("ResourceClutch — a started unobserved clutch lets its entries expire
 
     it("switch(SKIP) releases the bridging hold", async () => {
         const { resource } = expiringResource();
-        const clutch = resource.createClutch();
-        clutch.start();
-        clutch.switch(1);
+        const swr = resource.createSwr();
+        swr.start();
+        swr.switch(1);
 
         const entry1 = resource.getEntry(1)!;
         expect(entry1.isMelting).toBe(false);
 
-        clutch.switch(SKIP);
+        swr.switch(SKIP);
         expect(entry1.isMelting).toBe(true);
     });
 });
 
 // ==================== State methods ====================
 
-describe("ResourceClutch — state methods", () => {
+describe("ResourceSwr — state methods", () => {
     it("state$ delegates retry() and invalidate()", async () => {
         const t = harness();
         await driveTo(t, 5);
@@ -1766,10 +1766,10 @@ describe("ResourceClutch — state methods", () => {
 // data (row 5, `hasData: true`), so it is a valid SWR fallback and a valid
 // `previous` for `placeholderData`.
 
-describe("ResourceClutch — nullable TData", () => {
+describe("ResourceSwr — nullable TData", () => {
     interface NullableHarness {
-        clutch: IResourceClutch<number, string | null>;
-        state: () => TResourceClutchState<number, string | null>;
+        swr: IResourceSwr<number, string | null>;
+        state: () => TResourceSwrState<number, string | null>;
         placeholder: Mock<NonNullable<IResourceConfig<number, string | null>["placeholderData"]>>;
         ok: (value: string | null) => Promise<void>;
         fail: (error: unknown) => Promise<void>;
@@ -1790,15 +1790,15 @@ describe("ResourceClutch — nullable TData", () => {
             ...(withPlaceholder ? { placeholderData: placeholder } : {}),
         });
 
-        const clutch = resource.createClutch();
-        let latest!: TResourceClutchState<number, string | null>;
+        const swr = resource.createSwr();
+        let latest!: TResourceSwrState<number, string | null>;
         const eff = Signal.effect(() => {
-            latest = clutch.state$();
+            latest = swr.state$();
         });
         _effects.push(eff);
 
         return {
-            clutch,
+            swr,
             state: () => latest,
             placeholder,
             ok: async (value) => {
@@ -1814,8 +1814,8 @@ describe("ResourceClutch — nullable TData", () => {
 
     it("row 5 — a query that resolved null still holds data", async () => {
         const t = nullableHarness();
-        t.clutch.switch(1);
-        t.clutch.start();
+        t.swr.switch(1);
+        t.swr.start();
         await t.ok(null);
 
         expect(t.state().status).toBe("success");
@@ -1826,11 +1826,11 @@ describe("ResourceClutch — nullable TData", () => {
 
     it("row 4 — null data of the previous args is kept while the new ones load", async () => {
         const t = nullableHarness();
-        t.clutch.switch(1);
-        t.clutch.start();
+        t.swr.switch(1);
+        t.swr.start();
         await t.ok(null);
 
-        t.clutch.switch(2);
+        t.swr.switch(2);
 
         expect(t.state().status).toBe("pending");
         expect(t.state().dataSource).toBe("previous");
@@ -1843,11 +1843,11 @@ describe("ResourceClutch — nullable TData", () => {
 
     it("row 8 — null data of the previous args survives a failure of the new ones", async () => {
         const t = nullableHarness();
-        t.clutch.switch(1);
-        t.clutch.start();
+        t.swr.switch(1);
+        t.swr.start();
         await t.ok(null);
 
-        t.clutch.switch(2);
+        t.swr.switch(2);
         await t.fail(FAIL_1);
 
         expect(t.state().status).toBe("error");
@@ -1861,12 +1861,12 @@ describe("ResourceClutch — nullable TData", () => {
 
     it("placeholderData receives null previous data as a present fallback", async () => {
         const t = nullableHarness(true);
-        t.clutch.switch(1);
-        t.clutch.start();
+        t.swr.switch(1);
+        t.swr.start();
         await t.ok(null);
 
         t.placeholder.mockClear();
-        t.clutch.switch(2);
+        t.swr.switch(2);
 
         expect(t.placeholder).toHaveBeenCalledTimes(1);
         expect(t.placeholder).toHaveBeenCalledWith(2, { data: null, args: 1 });
@@ -1875,13 +1875,13 @@ describe("ResourceClutch — nullable TData", () => {
 
 // ==================== Tracking isolation ====================
 
-describe("ResourceClutch — an action called from an effect does not track the query's reads", () => {
+describe("ResourceSwr — an action called from an effect does not track the query's reads", () => {
     type TSite = "queryFn" | "stream subscription" | "onCacheEntryAdded" | "onQueryStarted";
-    type TAction = "switch() on a started clutch" | "start() after switch()" | "invalidate() on a held entry";
+    type TAction = "switch() on a started SWR" | "start() after switch()" | "invalidate() on a held entry";
 
     const SITES: TSite[] = ["queryFn", "stream subscription", "onCacheEntryAdded", "onQueryStarted"];
     const ACTIONS: TAction[] = [
-        "switch() on a started clutch",
+        "switch() on a started SWR",
         "start() after switch()",
         "invalidate() on a held entry",
     ];
@@ -1915,27 +1915,27 @@ describe("ResourceClutch — an action called from an effect does not track the 
             onCacheEntryAdded: () => read("onCacheEntryAdded"),
             onQueryStarted: () => read("onQueryStarted"),
         });
-        return { probe$, resource, clutch: resource.createClutch() };
+        return { probe$, resource, swr: resource.createSwr() };
     }
 
-    /** Prepares the clutch and returns the action to run inside the effect. */
+    /** Prepares the SWR and returns the action to run inside the effect. */
     async function arrange(
         action: TAction,
-        { resource, clutch }: ReturnType<typeof probedResource>,
+        { resource, swr }: ReturnType<typeof probedResource>,
     ): Promise<() => void> {
         switch (action) {
-            case "switch() on a started clutch":
-                clutch.start();
-                return () => clutch.switch(1);
+            case "switch() on a started SWR":
+                swr.start();
+                return () => swr.switch(1);
             case "start() after switch()":
-                clutch.switch(1);
-                return () => clutch.start();
+                swr.switch(1);
+                return () => swr.start();
             case "invalidate() on a held entry": {
-                clutch.switch(1);
-                clutch.start();
+                swr.switch(1);
+                swr.start();
                 _effects.push({ unsubscribe: resource.getEntry(1)!.hold() });
                 await flushMicrotasks();
-                return () => clutch.invalidate();
+                return () => swr.invalidate();
             }
         }
     }

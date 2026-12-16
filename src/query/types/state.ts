@@ -26,7 +26,7 @@ import type { TArgsOrKeyed, TInvalidateOptions } from "./common";
 //  13  error behind a placeholder       error    placeholder  ✓
 //  14  retry of 13                      pending  placeholder  ✓
 //
-// `args` are the arguments the clutch observes; `dataArgs` are the arguments
+// `args` are the arguments the SWR observes; `dataArgs` are the arguments
 // `data` was loaded for (`null` when `data` is a placeholder or absent).
 // `error` holds the failure of the last settle of the current args and lives
 // until the next settle — so a retry in flight is `isPending && hasError`.
@@ -60,7 +60,7 @@ export interface TDataSlotPrevious<TArgs, TData> {
   hasData: true;
 }
 
-/** Data of the args the clutch currently observes. */
+/** Data of the args the SWR currently observes. */
 export interface TDataSlotCurrent<TArgs, TData> {
   dataSource: "current";
   data: TData;
@@ -83,13 +83,13 @@ export type TDataSlot<TArgs, TData>
  */
 export type TErrorSlot<TError> = { hasError: true; error: TError } | { hasError: false; error: null };
 
-// ==================== Resource Clutch State ====================
+// ==================== Resource SWR State ====================
 
 // The bases the variants are built from are exported too: a consumer's
 // declaration names them once a state is narrowed or a union is distributed.
 
-/** Methods present on every resource clutch state variant. */
-export interface TResourceClutchStateMethods {
+/** Methods present on every resource SWR state variant. */
+export interface TResourceSwrStateMethods {
   /**
    * Re-run the failed query keeping the failure on screen: rows 7 → 10,
    * 8 → 11, 9 → 12, 13 → 14. A `console.warn` and no-op elsewhere.
@@ -112,27 +112,27 @@ export interface TSettledFlags {
   isInvalidating: false;
 }
 
-/** Row 1 — no observation: the clutch was given `SKIP` or has no args yet. */
-export interface TResourceClutchIdleState extends TResourceClutchStateMethods, TSettledFlags, TDataSlotNone {
+/** Row 1 — no observation: the SWR was given `SKIP` or has no args yet. */
+export interface TResourceSwrIdleState extends TResourceSwrStateMethods, TSettledFlags, TDataSlotNone {
   status: "idle";
   args: null;
   hasError: false;
   error: null;
 }
 
-/** Fields shared by every pending resource clutch variant. */
-export interface TResourceClutchPendingBase<TArgs> extends TResourceClutchStateMethods {
+/** Fields shared by every pending resource SWR variant. */
+export interface TResourceSwrPendingBase<TArgs> extends TResourceSwrStateMethods {
   status: "pending";
   args: TArgs;
   isPending: true;
 }
 
 /** Rows 2 / 10 — initial load with nothing to show. */
-export type TResourceClutchPendingNoneState<TArgs, TError = unknown> = TResourceClutchPendingBase<TArgs>
+export type TResourceSwrPendingNoneState<TArgs, TError = unknown> = TResourceSwrPendingBase<TArgs>
   & TDataSlotNone & { isInitialLoading: true; isSwitching: false; isInvalidating: false } & TErrorSlot<TError>;
 
 /** Rows 3 / 14 — initial load behind placeholder data. */
-export type TResourceClutchPendingPlaceholderState<TArgs, TData, TError = unknown> = TResourceClutchPendingBase<TArgs>
+export type TResourceSwrPendingPlaceholderState<TArgs, TData, TError = unknown> = TResourceSwrPendingBase<TArgs>
   & TDataSlotPlaceholder<TData> & {
     isInitialLoading: true;
     isSwitching: false;
@@ -140,7 +140,7 @@ export type TResourceClutchPendingPlaceholderState<TArgs, TData, TError = unknow
   } & TErrorSlot<TError>;
 
 /** Rows 4 / 11 — the args changed; the previous entry's data stays on screen. */
-export type TResourceClutchPendingPreviousState<TArgs, TData, TError = unknown> = TResourceClutchPendingBase<TArgs>
+export type TResourceSwrPendingPreviousState<TArgs, TData, TError = unknown> = TResourceSwrPendingBase<TArgs>
   & TDataSlotPrevious<TArgs, TData> & {
     isInitialLoading: false;
     isSwitching: true;
@@ -148,7 +148,7 @@ export type TResourceClutchPendingPreviousState<TArgs, TData, TError = unknown> 
   } & TErrorSlot<TError>;
 
 /** Rows 6 / 12 — the current args are being re-queried behind their own data. */
-export type TResourceClutchPendingCurrentState<TArgs, TData, TError = unknown> = TResourceClutchPendingBase<TArgs>
+export type TResourceSwrPendingCurrentState<TArgs, TData, TError = unknown> = TResourceSwrPendingBase<TArgs>
   & TDataSlotCurrent<TArgs, TData> & {
     isInitialLoading: false;
     isSwitching: false;
@@ -160,23 +160,23 @@ export type TResourceClutchPendingCurrentState<TArgs, TData, TError = unknown> =
  * `isInitialLoading` / `isSwitching` / `isInvalidating` is `true`; `hasError`
  * tells a retry from a first attempt.
  */
-export type TResourceClutchPendingState<TArgs, TData, TError = unknown>
-  = | TResourceClutchPendingNoneState<TArgs, TError>
-    | TResourceClutchPendingPlaceholderState<TArgs, TData, TError>
-    | TResourceClutchPendingPreviousState<TArgs, TData, TError>
-    | TResourceClutchPendingCurrentState<TArgs, TData, TError>;
+export type TResourceSwrPendingState<TArgs, TData, TError = unknown>
+  = | TResourceSwrPendingNoneState<TArgs, TError>
+    | TResourceSwrPendingPlaceholderState<TArgs, TData, TError>
+    | TResourceSwrPendingPreviousState<TArgs, TData, TError>
+    | TResourceSwrPendingCurrentState<TArgs, TData, TError>;
 
 /** Row 5 — the query succeeded: fresh data of the observed args, no error. */
-export interface TResourceClutchSuccessState<TArgs, TData>
-  extends TResourceClutchStateMethods, TSettledFlags, TDataSlotCurrent<TArgs, TData> {
+export interface TResourceSwrSuccessState<TArgs, TData>
+  extends TResourceSwrStateMethods, TSettledFlags, TDataSlotCurrent<TArgs, TData> {
   status: "success";
   args: TArgs;
   hasError: false;
   error: null;
 }
 
-/** Fields shared by every error resource clutch variant. */
-export interface TResourceClutchErrorBase<TArgs, TError> extends TResourceClutchStateMethods, TSettledFlags {
+/** Fields shared by every error resource SWR variant. */
+export interface TResourceSwrErrorBase<TArgs, TError> extends TResourceSwrStateMethods, TSettledFlags {
   status: "error";
   args: TArgs;
   hasError: true;
@@ -188,25 +188,54 @@ export interface TResourceClutchErrorBase<TArgs, TError> extends TResourceClutch
  * `dataSource` tells whether that is the current entry's data (a failed
  * invalidation), the previous args' data, a placeholder, or nothing.
  */
-export type TResourceClutchErrorState<TArgs, TData, TError = unknown> = TResourceClutchErrorBase<TArgs, TError>
+export type TResourceSwrErrorState<TArgs, TData, TError = unknown> = TResourceSwrErrorBase<TArgs, TError>
   & TDataSlot<TArgs, TData>;
 
-export type TResourceClutchState<TArgs, TData, TError = unknown>
-  = | TResourceClutchIdleState
-    | TResourceClutchPendingState<TArgs, TData, TError>
-    | TResourceClutchSuccessState<TArgs, TData>
-    | TResourceClutchErrorState<TArgs, TData, TError>;
+export type TResourceSwrState<TArgs, TData, TError = unknown>
+  = | TResourceSwrIdleState
+    | TResourceSwrPendingState<TArgs, TData, TError>
+    | TResourceSwrSuccessState<TArgs, TData>
+    | TResourceSwrErrorState<TArgs, TData, TError>;
+
+/** @deprecated use {@link TResourceSwrStateMethods} instead */
+export type TResourceClutchStateMethods = TResourceSwrStateMethods;
+/** @deprecated use {@link TResourceSwrIdleState} instead */
+export type TResourceClutchIdleState = TResourceSwrIdleState;
+/** @deprecated use {@link TResourceSwrPendingBase} instead */
+export type TResourceClutchPendingBase<TArgs> = TResourceSwrPendingBase<TArgs>;
+/** @deprecated use {@link TResourceSwrPendingNoneState} instead */
+export type TResourceClutchPendingNoneState<TArgs, TError = unknown> = TResourceSwrPendingNoneState<TArgs, TError>;
+/** @deprecated use {@link TResourceSwrPendingPlaceholderState} instead */
+export type TResourceClutchPendingPlaceholderState<TArgs, TData, TError = unknown>
+  = TResourceSwrPendingPlaceholderState<TArgs, TData, TError>;
+/** @deprecated use {@link TResourceSwrPendingPreviousState} instead */
+export type TResourceClutchPendingPreviousState<TArgs, TData, TError = unknown>
+  = TResourceSwrPendingPreviousState<TArgs, TData, TError>;
+/** @deprecated use {@link TResourceSwrPendingCurrentState} instead */
+export type TResourceClutchPendingCurrentState<TArgs, TData, TError = unknown>
+  = TResourceSwrPendingCurrentState<TArgs, TData, TError>;
+/** @deprecated use {@link TResourceSwrPendingState} instead */
+export type TResourceClutchPendingState<TArgs, TData, TError = unknown>
+  = TResourceSwrPendingState<TArgs, TData, TError>;
+/** @deprecated use {@link TResourceSwrSuccessState} instead */
+export type TResourceClutchSuccessState<TArgs, TData> = TResourceSwrSuccessState<TArgs, TData>;
+/** @deprecated use {@link TResourceSwrErrorBase} instead */
+export type TResourceClutchErrorBase<TArgs, TError> = TResourceSwrErrorBase<TArgs, TError>;
+/** @deprecated use {@link TResourceSwrErrorState} instead */
+export type TResourceClutchErrorState<TArgs, TData, TError = unknown> = TResourceSwrErrorState<TArgs, TData, TError>;
+/** @deprecated use {@link TResourceSwrState} instead */
+export type TResourceClutchState<TArgs, TData, TError = unknown> = TResourceSwrState<TArgs, TData, TError>;
 
 /**
  * State returned by the Suspense-enabled resource hook.
  *
- * The subset of {@link TResourceClutchState} variants that have something to
+ * The subset of {@link TResourceSwrState} variants that have something to
  * show (`hasData`), so `data` is guaranteed non-null: the hook returns as soon
  * as any data is available, throws the error of a failure with nothing to show
  * to the nearest Error Boundary, and suspends otherwise. Rows 8 and 13 (an
  * error behind previous or placeholder data) are returned, not thrown.
  */
-export type TSuspenseResourceState<TArgs, TData, TError = unknown> = TResourceClutchState<TArgs, TData, TError> & {
+export type TSuspenseResourceState<TArgs, TData, TError = unknown> = TResourceSwrState<TArgs, TData, TError> & {
   dataSource: "placeholder" | "previous" | "current";
 };
 
@@ -232,7 +261,7 @@ export interface TInfiniteResourceState<TArgs, TData, TError = unknown> {
    */
   data: TData | null;
   /** Per-page clutch states, in load order. Empty while the feed is idle. */
-  pages: TResourceClutchState<TArgs, TData, TError>[];
+  pages: TResourceSwrState<TArgs, TData, TError>[];
   /** No pages observed — the initial args are `SKIP`. */
   isIdle: boolean;
   /** The first page's initial load is in flight and there is nothing to show yet. */

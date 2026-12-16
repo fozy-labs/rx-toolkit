@@ -5,7 +5,7 @@
 import { expectTypeOf } from "vitest";
 import { z } from "zod";
 
-import type { TResourceClutchState } from "@/query";
+import type { TResourceSwrState } from "@/query";
 import type { ReadonlySignal } from "@/signals";
 
 import { unstable_FormSignal as FormSignal, type FormInstance, type Parsed, type ParsedOk } from "../../index";
@@ -49,7 +49,7 @@ describe("callback contexts", () => {
                 expectTypeOf(ctx.value$()).toEqualTypeOf<string>();
                 expectTypeOf(ctx.queries.info.isDebouncing$).toEqualTypeOf<ReadonlySignal<boolean>>();
                 expectTypeOf(ctx.queries.info$()).toEqualTypeOf<
-                    TResourceClutchState<string, { isValid: boolean; isCorporate: boolean }, NetError>
+                    TResourceSwrState<string, { isValid: boolean; isCorporate: boolean }, NetError>
                 >();
                 // @ts-expect-error contexts see no whenSettled
                 void ctx.queries.info.whenSettled;
@@ -125,7 +125,7 @@ describe("callback contexts", () => {
             queries: { cities: ({ fields }) => getCities.bind(fields.count.value$()) },
             validate: (ctx) => {
                 expectTypeOf(ctx.computed.doubled$()).toEqualTypeOf<number | undefined>();
-                expectTypeOf(ctx.queries.cities$()).toEqualTypeOf<TResourceClutchState<number, string[], NetError>>();
+                expectTypeOf(ctx.queries.cities$()).toEqualTypeOf<TResourceSwrState<number, string[], NetError>>();
                 expectTypeOf(ctx.queries.cities.isDebouncing$()).toEqualTypeOf<boolean>();
                 ctx.error(ctx.fields.a, "message", { code: "code" });
                 ctx.warn(ctx.fields.count, "message");

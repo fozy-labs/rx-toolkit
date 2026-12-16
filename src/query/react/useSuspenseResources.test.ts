@@ -344,7 +344,7 @@ describe("useSuspenseResources", () => {
 // ==================== Retention across a suspension ====================
 
 describe("useSuspenseResources — a short retentionTime", () => {
-    // A slot that settles more than 5 s (a single clutch's settle keep) before
+    // A slot that settles more than 5 s (a single SWR's settle keep) before
     // the slowest one: the aggregate wait must hold it until the whole set
     // settles, or the retried render finds it evicted and suspends again.
     it("keeps a fast slot until the slowest one settles: every slot is loaded once", { timeout: 15_000 }, async () => {

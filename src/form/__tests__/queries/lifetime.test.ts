@@ -97,7 +97,7 @@ describe("query lifetime", () => {
         }
     });
 
-    it("a deactivation between the clutch's state derivation and its microtask creates no entry", async () => {
+    it("a deactivation between the SWR's state derivation and its microtask creates no entry", async () => {
         const { api, resource, queryFn } = emailResource();
         const form = emailForm(resource);
         const info$ = form.fields.email.queries.info$;
@@ -106,7 +106,7 @@ describe("query lifetime", () => {
         expect(queryFn).toHaveBeenCalledTimes(1);
 
         // A cold read activates the node until the end of the microtask. The entry disappears in
-        // the same tick: the active clutch derives a missing entry and schedules its creation,
+        // the same tick: the active SWR derives a missing entry and schedules its creation,
         // and the node deactivates before that microtask runs.
         info$.peek();
         api.resetAll();
@@ -144,7 +144,7 @@ describe("query lifetime", () => {
         subscription.unsubscribe();
         await advance();
 
-        // Cold: nothing is held, the edit reaches no clutch.
+        // Cold: nothing is held, the edit reaches no SWR.
         email.set("b@x.com");
         await advance();
         expect(queryFn).toHaveBeenCalledTimes(1);

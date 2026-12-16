@@ -1,4 +1,3 @@
-import { ResourceClutch as ResourceSwr } from "@/query/core";
 import { Signal, unstable_KeyedSignal } from "@/signals";
 import { untracked } from "@/signals/base/untracked";
 
@@ -8,12 +7,13 @@ import { Predicate } from "../cache/Predicates";
 import { QueryCacheEntry } from "../cache/QueryCacheEntry";
 
 import { buildEntryState, IDLE_ENTRY_STATE } from "./entry-state";
+import { ResourceSwr } from "./ResourceSwr";
 
 import type { IQueryCacheEntryOptions } from "../cache/QueryCacheEntry";
 import type {
   IResource,
-  IResourceClutch,
   IResourceConfig,
+  IResourceSwr,
   TArgsOrKeyed,
   TArgsOrVoid,
   TBoundResource,
@@ -149,11 +149,11 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   /**
    * @deprecated use `.createSwr()` instead
    */
-  createClutch(): IResourceClutch<TArgs, TData, TError> {
-    return new ResourceSwr<TArgs, TData, TError>(this);
+  createClutch(): IResourceSwr<TArgs, TData, TError> {
+    return this.createSwr();
   }
 
-  createSwr(): IResourceClutch<TArgs, TData, TError> {
+  createSwr(): IResourceSwr<TArgs, TData, TError> {
     return new ResourceSwr<TArgs, TData, TError>(this);
   }
 
@@ -253,7 +253,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   /**
    * State of the cache entry for the given arguments.
    *
-   * The clutch state of a single entry: the same fields and flags, with
+   * The SWR state of a single entry: the same fields and flags, with
    * `dataSource` narrowed to `none | current` (one entry has neither previous
    * nor placeholder data) and no methods. Its matrix rows are 1, 2, 5, 6, 7,
    * 9, 10 and 12 — see `docs/query/api/resource-clutch.md`.

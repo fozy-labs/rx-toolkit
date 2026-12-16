@@ -140,10 +140,10 @@ describe("mapError — resource state", () => {
     });
 });
 
-// ==================== Resource clutch + imperative fetch ====================
+// ==================== Resource SWR + imperative fetch ====================
 
-describe("mapError — resource clutch and imperative fetch", () => {
-    it("surfaces the mapped error on the clutch state", async () => {
+describe("mapError — resource SWR and imperative fetch", () => {
+    it("surfaces the mapped error on the SWR state", async () => {
         const api = createApi({ mapError: toNetError });
         const resource = api.createResource<number, string>({
             queryFn: async () => {
@@ -152,13 +152,13 @@ describe("mapError — resource clutch and imperative fetch", () => {
             retentionTime: false,
         });
 
-        const clutch = resource.createClutch();
-        clutch.switch(1, { markPending: true });
-        clutch.start();
+        const swr = resource.createSwr();
+        swr.switch(1, { markPending: true });
+        swr.start();
         await flushMicrotasks();
         await flushMicrotasks();
 
-        const state = clutch.state$.peek();
+        const state = swr.state$.peek();
         expect(state.hasError).toBe(true);
         expect(state.error).toBeInstanceOf(NetError);
     });

@@ -7,7 +7,7 @@ import { outsideAct, sleep, withSlowSiblings } from "@/__tests__/helpers/concurr
 import { createApi } from "@/query/api/createApi";
 import { SKIP } from "@/query/constants";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
-import type { TResourceClutchState } from "@/query/types";
+import type { TResourceSwrState } from "@/query/types";
 
 const h = React.createElement;
 
@@ -25,15 +25,15 @@ function createSetup() {
 }
 
 interface Captured {
-    state: TResourceClutchState<TArgs, TUser>;
+    state: TResourceSwrState<TArgs, TUser>;
     /** Every state seen by the probe, one per render. */
-    history: TResourceClutchState<TArgs, TUser>[];
+    history: TResourceSwrState<TArgs, TUser>[];
     rerender: (args: TArgs | typeof SKIP) => void;
 }
 
 /** Render a probe component around useResource and expose the live state. */
 function setup(
-    useResource: (args: TArgs | typeof SKIP) => TResourceClutchState<TArgs, TUser>,
+    useResource: (args: TArgs | typeof SKIP) => TResourceSwrState<TArgs, TUser>,
     initialArgs: TArgs | typeof SKIP,
 ): Captured {
     const captured = { history: [] } as unknown as Captured;
@@ -166,7 +166,7 @@ describe("useResource", () => {
         c.rerender(SKIP);
         expect(c.state.status).toBe("idle");
 
-        // Row 2, as on a single clutch doing switch(1), switch(SKIP), switch(2).
+        // Row 2, as on a single SWR doing switch(1), switch(SKIP), switch(2).
         c.rerender({ id: 2 });
         expect(c.state.status).toBe("pending");
         expect(c.state.dataSource).toBe("none");
@@ -273,7 +273,7 @@ describe("useResource", () => {
             queryFn: async ({ id }) => ({ id, name: `user-${id}-v${++calls}` }),
         });
 
-        let state!: TResourceClutchState<TArgs, TUser>;
+        let state!: TResourceSwrState<TArgs, TUser>;
         function Probe(_props: { tick: number }) {
             state = resource.useResource({ id: 1 });
             return null;
@@ -289,7 +289,7 @@ describe("useResource", () => {
         await act(() => sleep(50));
         expect(resource.getEntry({ id: 1 })).toBeNull();
 
-        // A render of the hidden tree reads the clutch without observing it.
+        // A render of the hidden tree reads the SWR without observing it.
         view.rerender(app("hidden", 1));
         await act(() => sleep(50));
         expect(calls).toBe(1);
@@ -323,7 +323,7 @@ describe("useResource", () => {
         expect(c.state.status).toBe("success");
     });
 
-    it("re-rendering with an equal args literal keeps the same clutch state", async () => {
+    it("re-rendering with an equal args literal keeps the same SWR state", async () => {
         const { resource } = createSetup();
 
         const c = setup(resource.useResource, { id: 1 });
@@ -364,7 +364,7 @@ describe("useResource", () => {
 
         expect(screen.getByTestId("args").textContent).toBe("2");
         // The transition render plus, at most, a couple of store-driven follow-ups.
-        // A render-phase mutation of a shared clutch makes this ping-pong between
+        // A render-phase mutation of a shared SWR makes this ping-pong between
         // the transition lane (id=2) and the committed tree (id=1) instead.
         expect(renders).toBeLessThanOrEqual(4);
 
