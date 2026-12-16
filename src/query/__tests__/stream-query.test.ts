@@ -720,7 +720,7 @@ describe("stream queryFn — onQueryStarted lifecycle", () => {
         const resource = createResource({ queryFn: () => subject.asObservable(), onQueryStarted });
 
         const entry = resource.getEntry(undefined, true);
-        entry.hold();
+        entry.holdManually();
         subject.next("live-1");
         entry.invalidate();
 

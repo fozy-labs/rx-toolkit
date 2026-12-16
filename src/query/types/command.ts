@@ -1,5 +1,5 @@
 import type { TLifecycleHookOption, TMapError } from "./api";
-import type { IQueryCacheEntry, TCacheEntryAddedContext, TQueryStartedContext } from "./cache";
+import type { IQueryCacheEntry, IQueryCacheEntryOptions, TCacheEntryAddedContext } from "./cache";
 import type { TArgsOrKeyed, TInvalidateOptions, TQueryEntryState, TRetentionTime } from "./common";
 import type { IResource, TBoundResource } from "./resource";
 import type { TCommandClutchState, TErrorSlot } from "./state";
@@ -200,9 +200,7 @@ export interface TCommandOptions<TArgs, TData> {
   /** See {@link TLifecycleHookOption} for the array form. */
   onCacheEntryAdded?: TLifecycleHookOption<(args: TArgs, ctx: TCacheEntryAddedContext<TArgs, TData>) => void>;
   /** See {@link TLifecycleHookOption} for the array form. */
-  onQueryStarted?: TLifecycleHookOption<
-    (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>
-  >;
+  onQueryStarted?: TLifecycleHookOption<NonNullable<ICommandConfig<TArgs, TData>["onQueryStarted"]>>;
   /**
    * Intercepts what each cache entry of this command reports to the
    * devtools — e.g. to redact sensitive data. Call `push` with the value to
@@ -245,7 +243,7 @@ export interface ICommandConfig<TArgs, TData> {
   /** Called when a new cache entry is created. See lifecycle hooks documentation. */
   onCacheEntryAdded?: (args: TArgs, ctx: TCacheEntryAddedContext<TArgs, TData>) => void;
   /** Called every time `queryFn` starts. See lifecycle hooks documentation. */
-  onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
+  onQueryStarted?: IQueryCacheEntryOptions<TArgs, TData>["onQueryStarted"];
   /** See {@link TCommandOptions.beforeDevtoolsPush}. */
   beforeDevtoolsPush?: TCommandOptions<TArgs, TData>["beforeDevtoolsPush"];
 }

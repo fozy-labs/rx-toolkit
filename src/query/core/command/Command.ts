@@ -6,13 +6,11 @@ import { KEYED_BRAND } from "../../constants";
 import { abortReason } from "../../lib/abortReason";
 import { isKeyed } from "../../lib/toKeyed";
 import { QueryCacheEntry } from "../cache/QueryCacheEntry";
-import { instrumentQueryRun, settleQueryRun } from "../resource/instrumentQueryRun";
 
 import { CommandClutch } from "./CommandClutch";
 import { buildCommandEntryState } from "./entry-state";
 import { LinkManager } from "./LinkManager";
 
-import type { TQueryRunLifecycle } from "../resource/instrumentQueryRun";
 import type { TLinkedPatch } from "./LinkManager";
 import type {
   ICommand,
@@ -24,7 +22,6 @@ import type {
   TCacheEntryAddedContext,
   TKeyed,
   TMapError,
-  TQueryStartedContext,
 } from "@/query/types";
 
 // ==================== Command ====================
@@ -84,7 +81,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     // execute() must never throw synchronously, and every rejection of the
     // returned promise must be normalized to the api's TError — the clutch /
     // hook envelope (wrapTrigger) casts on that guarantee. queryFn failures
-    // are mapped at the entry's error boundary and removals inside currentResult;
+    // are mapped at the entry's error boundary and removals inside holdUntilSettled;
     // this guard converts anything thrown before the entry takes over
     // (argument normalization, cache bookkeeping) into a mapped rejection.
     try {
@@ -130,7 +127,12 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     const existing = this._cache.get(resolvedEntryKey);
 
     let entry!: QueryCacheEntry<TArgs, TData>;
-    let initialRunLifecycle: TQueryRunLifecycle<TData> | null = null;
+    const mapError = (error: unknown) => this._mapError(error, {
+      source: "command",
+      args,
+      entryKey: resolvedEntryKey,
+      key: this._key,
+    });
 
     // A mutation in flight keeps its entry: every run — the first one and
     // each retry() — holds it until the entry records the run's outcome.
@@ -140,15 +142,17 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     // re-execute, reset() / resetAll() — drops a mutation in flight. It also
     // means every `active → retention` transition happens on a settled
     // entry: a `retentionTime` policy sees `success` or `error`, never
-    // `pending`. Returns the run's result (see `currentResult`).
-    // `.then(f, f)` instead of `.finally()`: the promise `.finally()` derives
-    // re-rejects with the run's error and nobody consumes it, so every
-    // failed run would surface a global unhandled rejection.
+    // `pending`.
     const holdUntilSettled = (): Promise<TData> => {
-      const release = entry.hold();
-      const result = entry.currentResult();
-      void result.then(release, release);
-      return result;
+      return entry.waitFor((state) => !state.inFlight, { hold: true }).then(
+        ({ payload }) => {
+          if (payload.status === "success") return payload.data;
+          throw payload.error;
+        },
+        (error: unknown) => {
+          throw mapError(error);
+        },
+      );
     };
 
     // Request id is minted once per cache entry and reused across retries, so a
@@ -225,16 +229,14 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
         promise = Promise.reject(error);
       }
 
-      // Link orchestration runs per execution; the result itself is surfaced by
-      // the entry's native promise (`entry.currentResult()`), settled where the
-      // entry transitions. This `.then` is registered before the one in
-      // `_execute`, so `settle` runs before `execute()`'s promise resolves.
+      // Register link settlement before the entry handles the result, so
+      // links are settled by the time `execute()` resolves.
       // A retry that succeeds applies update patches and invalidation only;
       // one that fails has nothing to settle.
       //
       // A retry holds the entry like the first run does (see holdUntilSettled);
       // the first run is held once the entry exists.
-      if (entry) void holdUntilSettled();
+      if (entry) void holdUntilSettled().catch(() => {});
 
       // The entry aborts the run only when it is removed — a re-execute with
       // the same key, reset() / resetAll(). The mutation is then
@@ -253,16 +255,6 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
         },
       );
 
-      // Lifecycle: onQueryStarted
-      if (this._onQueryStarted) {
-        const { lifecycle } = instrumentQueryRun(promise, signal);
-        if (entry) {
-          this._fireOnQueryStarted(entry, args, lifecycle);
-        } else {
-          initialRunLifecycle = lifecycle;
-        }
-      }
-
       return promise;
     };
 
@@ -273,10 +265,10 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
         retentionTime: this._entryRetentionTime(keyed),
         keyedArgs: keyed,
         devtoolsKeyPrefix: this._key,
-        mapError: this._mapError,
-        errorSource: "command",
+        mapError,
+        onQueryStarted: this._onQueryStarted,
+        beforeInvalidate: () => false,
       },
-      { onPromiseRunSettled: settleQueryRun },
     );
 
     // Mutation result = the entry's first run. Captured now (before any retry
@@ -284,8 +276,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     const firstResult = holdUntilSettled();
 
     // Re-triggering under an entry key replaces its entry: the old one
-    // completes (removing the key through its own completed$ subscription)
-    // and the new one is set — inside one batch the entry-less state in
+    // completes and the new one is set inside one batch. The entry-less state in
     // between is never published. An `idle` would otherwise flash between
     // `success` and `pending` on every repeat save.
     Batcher.run(() => {
@@ -294,7 +285,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     });
 
     // Cleanup: remove entry from cache when it completes
-    entry.completed$.subscribe(() => {
+    void entry.$completed.then(() => {
       // Guard: only remove if THIS entry is still the current one for the entry key
       if (this._cache.get(resolvedEntryKey) === entry) {
         this._cache.delete(resolvedEntryKey);
@@ -303,11 +294,6 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
 
     // Fire onCacheEntryAdded lifecycle hook
     this._fireOnCacheEntryAdded(entry, keyed);
-
-    // Fire onQueryStarted for the initial query (deferred from constructor)
-    if (initialRunLifecycle) {
-      this._fireOnQueryStarted(entry, keyed.value, initialRunLifecycle);
-    }
 
     return firstResult;
   }
@@ -429,31 +415,6 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
       // hook runs inside whatever called execute().
       const onCacheEntryAdded = this._onCacheEntryAdded;
       const result = untracked(() => onCacheEntryAdded(keyed.value, ctx));
-      // Hook may be async — suppress unhandled rejection
-      void Promise.resolve(result).catch(() => {});
-    } catch {
-      // Lifecycle errors are suppressed (per docs)
-    }
-  }
-
-  private _fireOnQueryStarted(
-    entry: QueryCacheEntry<TArgs, TData>,
-    args: TArgs,
-    lifecycle: TQueryRunLifecycle<TData>,
-  ): void {
-    if (!this._onQueryStarted) return;
-
-    // Commands are promise-only: both stream milestones coincide with the
-    // run's outcome (see instrumentQueryRun).
-    const ctx: TQueryStartedContext<TArgs, TData> = {
-      entry,
-      $queryFulfilled: lifecycle.$queryFulfilled,
-      $queryStream: lifecycle.$queryStream,
-    };
-
-    try {
-      const onQueryStarted = this._onQueryStarted;
-      const result = untracked(() => onQueryStarted(args, ctx));
       // Hook may be async — suppress unhandled rejection
       void Promise.resolve(result).catch(() => {});
     } catch {

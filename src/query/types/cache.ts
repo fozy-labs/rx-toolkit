@@ -25,6 +25,7 @@ export interface IQueryCacheEntryOptions<TArgs, TData> {
   devtoolsKeyPrefix?: string;
   beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TQueryEntryState<TArgs, TData>>;
   queryFn: (keyedArgs: TKeyed<TArgs>, signal: AbortSignal) => TQueryFnResult<TData>;
+  onQueryStarted?: (args: TArgs, run: IQueryRun<TArgs, TData>) => void | Promise<void>;
   mapError?: (error: unknown) => unknown;
   /** Suppresses the initial request. A stale entry loads on its first hold. */
   initialState?:
@@ -83,8 +84,10 @@ export interface TQueryStreamContext<TData> {
   allReceived: Promise<TData>;
 }
 
-export interface TQueryStartedContext<TArgs, TData> {
+export interface IQueryRun<TArgs, TData> {
   entry: IQueryCacheEntry<TArgs, TData>;
   $queryFulfilled: Promise<{ data: TData }>;
   $queryStream: TQueryStreamContext<TData>;
 }
+
+export type TQueryStartedContext<TArgs, TData> = IQueryRun<TArgs, TData>;

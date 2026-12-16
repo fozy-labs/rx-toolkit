@@ -8,7 +8,13 @@ import { Signal } from "@/signals";
 
 import { QueryCacheEntry } from "./QueryCacheEntry";
 
-import type { IQueryCacheEntryOptions, TInFlightPolicy, TKeyed, TQueryEntryState } from "@/query/types";
+import type {
+  IQueryCacheEntryOptions,
+  TInFlightPolicy,
+  TKeyed,
+  TQueryEntryState,
+  TQueryStartedContext,
+} from "@/query/types";
 
 // ==================== Helpers ====================
 
@@ -97,6 +103,66 @@ type TState = TQueryEntryState<void, number>;
 
 const isSuccess = (state: TState) => state.payload.status === "success";
 const isRunning = (state: TState) => state.inFlight !== null;
+
+describe("QueryCacheEntry — onQueryStarted", () => {
+  it("reports each attempt with its own raw outcome after the entry settles", async () => {
+    const error = new Error("failed");
+    const started = vi.fn<(args: string, ctx: TQueryStartedContext<string, number>) => void>();
+    const entry = createEntry<string, number>({
+      keyedArgs: toKeyed("key"),
+      queryFn: vi.fn<() => Promise<number>>().mockRejectedValueOnce(error).mockResolvedValue(42),
+      mapError: () => "mapped",
+      onQueryStarted: started,
+    });
+
+    expect(started).toHaveBeenCalledWith("key", expect.objectContaining({ entry }));
+    const first = started.mock.calls[0]![1];
+    await expect(first.$queryFulfilled).rejects.toBe(error);
+    expect(entry.peek().payload.error).toBe("mapped");
+
+    entry.retry();
+    expect(started).toHaveBeenCalledTimes(2);
+    const retry = started.mock.calls[1]![1];
+    await expect(retry.$queryStream.allReceived).resolves.toBe(42);
+    expect(entry.peek().payload.data).toBe(42);
+    await expect(retry.$queryFulfilled).resolves.toEqual({ data: 42 });
+  });
+
+  it("keeps the first stream value when a replacement cancels the rest", async () => {
+    const stream = new Subject<number>();
+    const runs: TQueryStartedContext<void, number>[] = [];
+    const entry = createEntry<void, number>({
+      queryFn: () => stream,
+      onQueryStarted: (_, ctx) => {
+        runs.push(ctx);
+      },
+    });
+    const release = entry.holdManually();
+    stream.next(1);
+    entry.invalidate();
+    stream.next(2);
+    stream.next(3);
+    stream.complete();
+
+    await expect(runs[0]!.$queryFulfilled).resolves.toEqual({ data: 1 });
+    await expect(runs[0]!.$queryStream.allReceived).rejects.toMatchObject({ name: "AbortError" });
+    await expect(runs[1]!.$queryStream.firstReceived).resolves.toBe(2);
+    await expect(runs[1]!.$queryStream.allReceived).resolves.toBe(3);
+    release();
+  });
+
+  it("rejects pending milestones when the producer unsubscribes without completing", async () => {
+    let run!: TQueryStartedContext<void, number>;
+    createEntry<void, number>({
+      queryFn: () => new Observable((subscriber) => subscriber.unsubscribe()),
+      onQueryStarted: (_, ctx) => {
+        run = ctx;
+      },
+    });
+
+    await expect(run.$queryStream.allReceived).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
 
 // ==================== waitFor ====================
 

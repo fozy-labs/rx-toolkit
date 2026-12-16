@@ -1412,7 +1412,7 @@ describe("onQueryStarted lifecycle", () => {
         command.execute("x", "k1");
         await flushMicrotasks();
 
-        expect(command.getEntry("k1")!.state$.peek().data).toBe("data");
+        expect(command.getEntry("k1")!.peek().payload.data).toBe("data");
     });
 
     it("a rejection of an async onQueryStarted is suppressed", async () => {
@@ -1429,14 +1429,14 @@ describe("onQueryStarted lifecycle", () => {
             command.execute("x", "k1");
             await flushUnhandledRejections();
 
-            expect(command.getEntry("k1")!.state$.peek().data).toBe("data");
+            expect(command.getEntry("k1")!.peek().payload.data).toBe("data");
             expect(tracker.unhandled).toEqual([]);
         } finally {
             tracker.stop();
         }
     });
 
-    it("fires for initial trigger (deferred after QCE constructor)", async () => {
+    it("fires once for the initial trigger", async () => {
         let firedCount = 0;
 
         const command = createCommand<string, string>({
@@ -2736,7 +2736,7 @@ describe("Command — onQueryStarted milestones follow the entry", () => {
             await new Promise((resolve) => setTimeout(resolve, 0));
 
             expect(calls).toBe(2);
-            expect(command.getEntry("k")!.peek()).toMatchObject({ status: "success", data: 2 });
+            expect(command.getEntry("k")!.peek().payload).toMatchObject({ status: "success", data: 2 });
             expect(warn).not.toHaveBeenCalled();
             warn.mockRestore();
         });

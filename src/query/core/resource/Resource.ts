@@ -1,18 +1,13 @@
-import { firstValueFrom } from "rxjs";
-
+import { ResourceClutch as ResourceSwr } from "@/query/core";
 import { Signal, unstable_KeyedSignal } from "@/signals";
 import { untracked } from "@/signals/base/untracked";
 
 import { abortReason } from "../../lib/abortReason";
 import { toKeyed as toKeyedUtil } from "../../lib/toKeyed";
 import { QueryCacheEntry } from "../cache/QueryCacheEntry";
-import { IntervalClock } from "../revalidator";
 
 import { buildEntryState, IDLE_ENTRY_STATE } from "./entry-state";
-import { instrumentQueryRun } from "./instrumentQueryRun";
 
-import type { TEnvironmentEvent } from "../revalidator";
-import type { TQueryRunLifecycle } from "./instrumentQueryRun";
 import type {
   IQueryCacheEntryOptions,
   IResource,
@@ -23,12 +18,10 @@ import type {
   TBoundResource,
   TCacheEntryAddedContext,
   TInFlightPolicy,
-  TInvalidateOnOptions,
   TInvalidateOptions,
   TKeyed,
   TMapError,
   TQueryFnResult,
-  TQueryStartedContext,
   TResourceEnsureOptions,
   TResourceEntryState,
   TResourceFetchOptions,
@@ -56,7 +49,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   private readonly _beforeDevtoolsPush: IResourceConfig<TArgs, TData>["beforeDevtoolsPush"];
 
   // One time error flag.
-  private readonly _streamPatchWarned = false;
+  private _streamPatchWarned = false;
 
   constructor(
     config: IResourceConfig<TArgs, TData>,
@@ -85,23 +78,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     }
   }
 
-  // ==================== Public API ====================
-
-  /**
-   * Re-check what the entry shows and re-query it, clearing any failure it
-   * holds: data is re-fetched behind itself (SWR), and a failed entry starts
-   * over as a plain load. Lazy: an entry nobody holds is only marked and
-   * re-queries on its next hold — a subscription, {@link ensure} or
-   * {@link fetch}. With a query in flight, `opts.inFlight` — else the
-   * resource's `invalidateInFlight` — decides whether that run is
-   * cancelled, trailed or joined. No-op when no entry exists for these
-   * arguments. Use
-   * `getEntry(args)?.retry()` to re-run a failed query with the failure kept
-   * on screen instead.
-   *
-   * @param args - Query arguments identifying the cache entry.
-   * @param opts - See {@link TInvalidateOptions}.
-   */
   invalidate(args: TArgsOrKeyed<TArgs>, opts?: TInvalidateOptions): void {
     const keyed = this.toKeyed(args);
 
@@ -113,12 +89,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   }
 
   /**
-   * Synchronously return the cache entry for the given arguments.
-   *
-   * @param args - Query arguments (or `void` when `TArgs` is `void`).
-   * @param doInitiate - When `true`, creates and starts the entry if absent,
-   *   so the result is never `null`.
-   * @returns The cache entry, or `null` if not found and `doInitiate` is `false`.
+   * Synchronously return the cache entry for the given arguments.`.
    */
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate: true): QueryCacheEntry<TArgs, TData>;
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): QueryCacheEntry<TArgs, TData> | null;
@@ -140,33 +111,13 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
 
   /**
    * Synchronously return the cache entry for an already-serialized key.
-   *
-   * Unlike {@link getEntry}, the key is used for a direct cache lookup without
-   * serialization.
-   *
-   * @param key - Serialized cache key (as produced by {@link serialize}).
-   * @returns The cache entry, or `null` if not found.
    */
   getEntryByKey(key: string): QueryCacheEntry<TArgs, TData> | null {
     return this._cache.get(key) ?? null;
   }
 
   /**
-   * Reactive variant of {@link getEntry} — establishes a signal dependency
-   * so that `Signal.compute` / `Signal.effect` callers re-evaluate when the
-   * cache map changes (entry added or removed).
-   *
-   * @param args - Query arguments (or `void` when `TArgs` is `void`).
-   * @param doInitiate - When `false` (default) the signal is a pure observer:
-   *   reading it never mutates the cache and yields `null` while the entry is
-   *   absent. When `true`, reading the signal creates and starts the entry if it
-   *   is missing, so the signal always yields a non-null entry — re-creating it
-   *   on read even after it was removed. Creation is lazy: it happens on first
-   *   read (the underlying computed is lazy), not at call time, and that read
-   *   therefore has a side effect — it starts the query and fires the
-   *   `onCacheEntryAdded` / `onQueryStarted` hooks. Avoid `doInitiate: true`
-   *   where a read must stay pure (e.g. inside React render).
-   * @returns The cache entry, or `null` if not found and `doInitiate` is `false`.
+   * Reactive variant of {@link getEntry}.
    */
   getEntry$(args: TArgsOrVoid<TArgs>, doInitiate: true): ReadonlySignal<QueryCacheEntry<TArgs, TData>>;
   getEntry$(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): ReadonlySignal<QueryCacheEntry<TArgs, TData> | null>;
@@ -196,63 +147,34 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   }
 
   /**
-   * Create a reactive {@link ResourceClutch} that observes this resource
-   * and provides SWR-aware state transitions.
+   * @deprecated use `.createSwr()` instead
    */
   createClutch(): IResourceClutch<TArgs, TData, TError> {
-    return new ResourceClutch<TArgs, TData, TError>(this);
+    return new ResourceSwr<TArgs, TData, TError>(this);
   }
 
-  /**
-   * Serialize arguments into a cache key string.
-   *
-   * @param args - Query arguments.
-   * @returns The serialized key used for cache lookup.
-   */
+  createSwr(): IResourceClutch<TArgs, TData, TError> {
+    return new ResourceSwr<TArgs, TData, TError>(this);
+  }
+
   serialize(args: TArgsOrKeyed<TArgs>): string {
     return this.toKeyed(args).key;
   }
 
-  /**
-   * Wrap arguments into a `{ value, key }` pair, avoiding repeated serialization.
-   *
-   * @param args - Query arguments.
-   * @returns A {@link TKeyed} wrapper containing the original args and their cache key.
-   */
   toKeyed(args: TArgsOrKeyed<TArgs>): TKeyed<TArgs> {
     return toKeyedUtil(args, this._serializeArgs);
   }
 
-  /** Iterate over all cache entries. */
   getEntries(): IterableIterator<QueryCacheEntry<TArgs, TData>> {
     return this._cache.values();
   }
 
-  /**
-   * Bundle this resource with arguments into an inert {@link TBoundResource}
-   * descriptor. Nothing is executed — the consumer hands the descriptor back to
-   * the library, which can later read `resource`/`args` (e.g. `resource.prefetch(args)`).
-   *
-   * @param args - Query arguments (or a {@link TKeyed} wrapper).
-   * @returns A `{ kind: "resource", resource, args }` descriptor.
-   */
   bind(args: TArgsOrKeyed<TArgs>): TBoundResource<TArgs, TData, TError> {
     return { kind: "resource", resource: this, args };
   }
 
   /**
    * Ensure data is available for the given arguments and resolve with it.
-   *
-   * If an entry already holds data (including stale data being invalidated) it
-   * resolves immediately without a network round-trip. A cold entry is created
-   * and its first load awaited; a failed entry is retried. Rejects if the
-   * awaited query fails, the entry is removed, or `options.signal` aborts.
-   *
-   * Designed for router loaders (`ensureQueryData`-style): the consumer awaits
-   * data, then a component mounts and subscribes within the retention window.
-   *
-   * @param args - Query arguments (or a {@link TKeyed} wrapper).
-   * @param options - See {@link TResourceEnsureOptions}.
    */
   ensure(args: TArgsOrKeyed<TArgs>, options?: TResourceEnsureOptions): Promise<TData> {
     if (options?.signal?.aborted) {
@@ -286,19 +208,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
 
   /**
    * Fetch fresh data for the given arguments and resolve with it.
-   *
-   * Unlike {@link ensure}, this reflects the result of a fresh query: a
-   * cached entry is invalidated (or retried) and the new result awaited. A
-   * query run already in flight — a stream open at `success` included — is
-   * handled by `options.inFlight`, `"cancel"` by default whatever the
-   * resource's `invalidateInFlight`: aborted and replaced (`cancel`), left
-   * to settle and followed by a fresh run (`trail`; an open stream is
-   * waited out), or taken as the answer (`join`). Rejects if the query
-   * fails, the entry is removed, or `options.signal` aborts — which only
-   * detaches the caller.
-   *
-   * @param args - Query arguments (or a {@link TKeyed} wrapper).
-   * @param options - See {@link TResourceFetchOptions}.
    */
   fetch(args: TArgsOrKeyed<TArgs>, options?: TResourceFetchOptions): Promise<TData> {
     if (options?.signal?.aborted) {
@@ -415,33 +324,13 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     initialState?: IQueryCacheEntryOptions<TArgs, TData>["initialState"],
   ): QueryCacheEntry<TArgs, TData> {
     let entry!: QueryCacheEntry<TArgs, TData>;
-    let initialRunLifecycle: TQueryRunLifecycle<TData> | null = null;
 
     const wrappedQueryFn = (keyedArgs: TKeyed<TArgs>, signal: AbortSignal): TQueryFnResult<TData> => {
-      let raw;
-
-      // TODO сделать тут синхронную блокировку, до момента пока QueryCacheEntry создается
-
       try {
-        raw = this._queryFn(keyedArgs.value, signal);
+        return this._queryFn(keyedArgs.value, signal);
       } catch (error) {
         return Promise.reject(error);
       }
-
-      // No hook — hand the run to the entry untouched (streams stay uninstrumented).
-      if (!this._onQueryStarted) return raw;
-
-      const { result, lifecycle } = instrumentQueryRun(raw, signal);
-
-      if (entry) {
-        // Subsequent calls (invalidate / retry) — entry is already assigned
-        this._fireOnQueryStarted(entry, keyedArgs.value, lifecycle);
-      } else {
-        // Initial call during constructor — defer
-        initialRunLifecycle = lifecycle;
-      }
-
-      return result;
     };
 
     const wrappedMapError = (error: unknown): unknown => {
@@ -467,6 +356,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
         invalidateInFlight: this._invalidateInFlight,
         beforeDevtoolsPush: this._beforeDevtoolsPush,
         onStreamPatch: this._allowStreamPatches ? undefined : this._warnStreamPatch,
+        onQueryStarted: this._onQueryStarted,
       },
     );
 
@@ -480,11 +370,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
 
     // Fire onCacheEntryAdded lifecycle hook
     this._fireOnCacheEntryAdded(entry, keyed);
-
-    // Fire onQueryStarted for the initial query (deferred from constructor)
-    if (initialRunLifecycle) {
-      this._fireOnQueryStarted(entry, keyed.value, initialRunLifecycle);
-    }
 
     return entry;
   }
@@ -508,121 +393,26 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     this._createEntry(keyed, initialState);
   }
 
-  private _attachIntervalClock(entry: QueryCacheEntry<TArgs, TData>, keyed: TKeyed<TArgs>): void {
-    const revalidation = this._revalidation;
-    if (!revalidation) return;
-
-    const clock = new IntervalClock({
-      args: keyed.value,
-      entry,
-      interval: revalidation.invalidateOn.interval,
-      environment: revalidation.environment,
-      onFire: () => this._autoRevalidate(entry),
-    });
-    this._intervalClocks.set(entry, clock);
-    entry._setActivityListener(() => clock.update());
-    entry.completed$.subscribe(() => {
-      clock.dispose();
-      entry._setActivityListener(null);
-      this._intervalClocks.delete(entry);
-    });
-    clock.update();
-  }
-
-  private _onEnvironmentEvent(event: TEnvironmentEvent): void {
-    if (event.availabilityChanged) for (const clock of this._intervalClocks.values()) clock.update();
-
-    for (const entry of [...this._cache.values()]) {
-      const matches = (key: "focus" | "reconnect", awayMs: number | null): boolean => {
-        if (awayMs === null) return false;
-        const configured = this._revalidation?.invalidateOn[key];
-        if (configured === undefined || configured === false) return false;
-        const threshold = this._resolveAwayThreshold(configured, entry, key);
-        return threshold !== null && awayMs >= threshold;
-      };
-      if (matches("focus", event.focusAwayMs) || matches("reconnect", event.reconnectAwayMs)) {
-        this._autoRevalidate(entry);
-      }
-    }
-  }
-
-  private _resolveAwayThreshold(
-    configured: NonNullable<TInvalidateOnOptions<TArgs, TData>["focus" | "reconnect"]>,
-    entry: QueryCacheEntry<TArgs, TData>,
-    key: "focus" | "reconnect",
-  ): number | null {
-    let value: unknown = configured;
-    if (typeof configured === "function") {
-      try {
-        value = configured(
-          entry.keyedArgs.value,
-          buildEntryState<TArgs, TData, unknown>(entry.keyedArgs.value, entry.peek()),
-        );
-      } catch (error) {
-        console.error(`[Resource] invalidateOn.${key} threw`, error);
-        return null;
-      }
-    }
-
-    if (value === true) return 0;
-    if (typeof value !== "number" || Number.isNaN(value)) return null;
-    return value < 0 ? 0 : value;
-  }
-
-  private _autoRevalidate(entry: QueryCacheEntry<TArgs, TData>): void {
-    if (entry.isCompleted) return;
-
-    const status = entry.peek().status;
-    if (!entry.isMelting && !entry._isInFlight && (status === "error" || status === "invalidate-error")) {
-      entry.retry();
-    } else {
-      entry.invalidate({ inFlight: "join" });
-    }
-  }
-
   private _fireOnCacheEntryAdded(entry: QueryCacheEntry<TArgs, TData>, keyed: TKeyed<TArgs>): void {
-    if (!this._onCacheEntryAdded) return;
+    const onCacheEntryAdded = this._onCacheEntryAdded;
+    if (!onCacheEntryAdded) return;
 
-    // $cacheDataLoaded: resolves with data on first success, rejects if entry removed first
-    const $cacheDataLoaded = entry.whenFirstLoaded();
+    const $cacheDataLoaded = entry
+      .waitFor(({ payload }) => payload.status === "success")
+      .then(({ payload }) => payload.data!);
 
-    // $cacheEntryRemoved: resolves when entry is removed from cache
-    const $cacheEntryRemoved = firstValueFrom(entry.completed$).catch(() => undefined);
+    void $cacheDataLoaded.catch(() => {});
 
     const ctx: TCacheEntryAddedContext<TArgs, TData> = {
       entry,
       $cacheDataLoaded,
-      $cacheEntryRemoved,
+      $cacheEntryRemoved: entry.$completed,
     };
 
     try {
       // Untracked, like the queryFn (see QueryCacheEntry._runQuery): the
       // hook runs inside whatever created the entry.
-      const onCacheEntryAdded = this._onCacheEntryAdded;
       const result = untracked(() => onCacheEntryAdded(keyed.value, ctx));
-      // Hook may be async — suppress unhandled rejection
-      void Promise.resolve(result).catch(() => {});
-    } catch {
-      // Lifecycle errors are suppressed (per docs)
-    }
-  }
-
-  private _fireOnQueryStarted(
-    entry: QueryCacheEntry<TArgs, TData>,
-    args: TArgs,
-    lifecycle: TQueryRunLifecycle<TData>,
-  ): void {
-    if (!this._onQueryStarted) return;
-
-    const ctx: TQueryStartedContext<TArgs, TData> = {
-      entry,
-      $queryFulfilled: lifecycle.$queryFulfilled,
-      $queryStream: lifecycle.$queryStream,
-    };
-
-    try {
-      const onQueryStarted = this._onQueryStarted;
-      const result = untracked(() => onQueryStarted(args, ctx));
       // Hook may be async — suppress unhandled rejection
       void Promise.resolve(result).catch(() => {});
     } catch {

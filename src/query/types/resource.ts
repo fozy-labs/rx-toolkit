@@ -1,5 +1,5 @@
 import type { TLifecycleHookOption, TMapError } from "./api";
-import type { IQueryCacheEntry, TCacheEntryAddedContext, TQueryStartedContext } from "./cache";
+import type { IQueryCacheEntry, IQueryCacheEntryOptions, TCacheEntryAddedContext } from "./cache";
 import type {
   TArgsOrKeyed,
   TArgsOrVoid,
@@ -298,7 +298,7 @@ export interface IResourceConfig<TArgs, TData> {
    */
   mapError?: TMapError;
   onCacheEntryAdded?: (args: TArgs, ctx: TCacheEntryAddedContext<TArgs, TData>) => void;
-  onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
+  onQueryStarted?: IQueryCacheEntryOptions<TArgs, TData>["onQueryStarted"];
   /**
    * Data to show while the arguments have nothing cached yet — rendered as
    * `dataSource: "placeholder"` and never written to the cache.

@@ -47,7 +47,7 @@ function createResource<TArgs = void, TData = string>(
  * what most invalidation tests below exercise.
  */
 function holdEntry<TArgs, TData>(resource: Resource<TArgs, TData>, args: TArgsOrVoid<TArgs>): () => void {
-    return resource.getEntry(args, true).hold();
+    return resource.getEntry(args, true).holdManually();
 }
 
 // ==================== Constructor ====================
@@ -2089,7 +2089,7 @@ describe("onQueryStarted lifecycle", () => {
         resource.getEntry(1, true);
         await flushMicrotasks();
 
-        expect(resource.getEntry(1)!.state$.peek().data).toBe("data");
+        expect(resource.getEntry(1)!.peek().payload.data).toBe("data");
     });
 });
 // ==================== Concurrent triggers ====================
@@ -4649,7 +4649,7 @@ describe("onQueryStarted — a promise run's milestones follow the entry", () =>
         await flushMicrotasks();
         await flushMicrotasks();
 
-        expect(resource.getEntry(1)!.peek().data).toBe(2);
+        expect(resource.getEntry(1)!.peek().payload.data).toBe(2);
         expect(settled).toEqual(allAborted);
     });
 
@@ -4674,7 +4674,7 @@ describe("onQueryStarted — a promise run's milestones follow the entry", () =>
                 queryFn: async () => ++calls,
                 onQueryStarted: async (_args, ctx) => {
                     await milestoneOf(ctx, milestone);
-                    const state = ctx.entry.peek();
+                    const state = ctx.entry.peek().payload;
                     seen.push([state.status, state.data]);
                 },
             });
@@ -4709,7 +4709,7 @@ describe("onQueryStarted — a promise run's milestones follow the entry", () =>
             await new Promise((resolve) => setTimeout(resolve, 0));
 
             expect(calls).toBe(2);
-            expect(resource.getEntry(1)!.peek()).toMatchObject({ status: "success", data: 2 });
+            expect(resource.getEntry(1)!.peek().payload).toMatchObject({ status: "success", data: 2 });
             expect(warn).not.toHaveBeenCalled();
             warn.mockRestore();
         });

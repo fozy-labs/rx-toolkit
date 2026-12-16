@@ -9,6 +9,7 @@ import { Machine } from "../machine/Machine";
 import { pendingEntryPayload } from "../machine/machine-helpers";
 
 import { CacheEntry } from "./CacheEntry";
+import { QueryRun } from "./QueryRun";
 
 import type { TMachine } from "../machine/Machine";
 import type { MachineBase } from "../machine/MachineBase";
@@ -31,6 +32,7 @@ export class QueryCacheEntry<TArgs, TData>
   readonly keyedArgs: TKeyed<TArgs>;
 
   private readonly _queryFn: IQueryCacheEntryOptions<TArgs, TData>["queryFn"];
+  private readonly _onQueryStarted: IQueryCacheEntryOptions<TArgs, TData>["onQueryStarted"];
   private readonly _mapError: IQueryCacheEntryOptions<TArgs, TData>["mapError"];
   private readonly _onStreamPatch: (() => void) | undefined;
   private readonly _beforeInvalidate: (() => boolean | void) | undefined;
@@ -68,6 +70,7 @@ export class QueryCacheEntry<TArgs, TData>
 
     this.keyedArgs = options.keyedArgs;
     this._queryFn = options.queryFn;
+    this._onQueryStarted = options.onQueryStarted;
     this._mapError = options.mapError;
     this._onStreamPatch = options.onStreamPatch;
     this._invalidateInFlight = options.invalidateInFlight ?? "cancel";
@@ -216,6 +219,20 @@ export class QueryCacheEntry<TArgs, TData>
     super.set(machine.state, actionName);
   };
 
+  private _fireOnQueryStarted(signal: AbortSignal, isStream: boolean): QueryRun<TArgs, TData> | undefined {
+    const onQueryStarted = this._onQueryStarted;
+    if (!onQueryStarted) return;
+
+    const run = new QueryRun(this, signal, isStream);
+    try {
+      const result = untracked(() => onQueryStarted(this.keyedArgs.value, run.context));
+      void Promise.resolve(result).catch(() => {});
+    } catch {
+      // Lifecycle errors do not affect the query.
+    }
+    return run;
+  }
+
   /**
    * The query phase of a run: call the queryFn and settle the run from its result.
    */
@@ -238,15 +255,17 @@ export class QueryCacheEntry<TArgs, TData>
     }
 
     if (isObservable(result)) {
+      const run = this._fireOnQueryStarted(controller.signal, true);
       // The query may have synchronously patched, invalidated or replaced this run.
       const machine = this.getMachine();
       if (controller.signal.aborted || machine.state.inFlight?.abortController !== controller) return;
       if (machine.status !== "pending" && machine.status !== "invalidating") return;
       machine.start({ isStreamReceived: true, abortController: controller }).commit("[rxt] Stream opened");
-      if (!controller.signal.aborted) untracked(() => this._subscribeStream(result, controller));
+      if (!controller.signal.aborted) untracked(() => this._subscribeStream(result, controller, run));
       return;
     }
 
+    const run = this._fireOnQueryStarted(controller.signal, false);
     // Two handlers, not `.then().catch()`:
     //      a throw while settling is not a failure of this run.
     result.then(
@@ -270,6 +289,7 @@ export class QueryCacheEntry<TArgs, TData>
           default:
             assertUnreachable(machine);
         }
+        run?.next(data);
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
@@ -282,16 +302,17 @@ export class QueryCacheEntry<TArgs, TData>
         }
 
         this._settle(machine.fail(this._normalizeError(error)), "[rxt] Query error");
+        run?.reject(error);
       },
     );
   }
 
-  private _subscribeStream(stream: Observable<TData>, controller: AbortController): void {
+  private _subscribeStream(
+    stream: Observable<TData>,
+    controller: AbortController,
+    run?: QueryRun<TArgs, TData>,
+  ): void {
     let hasEmitted = false;
-
-    // eslint-disable-next-line ts/no-use-before-define
-    const listener = () => subscription.unsubscribe();
-    const removeListener = () => controller.signal.removeEventListener("abort", listener);
 
     const subscription = stream.subscribe({
       next: (data) => {
@@ -300,6 +321,7 @@ export class QueryCacheEntry<TArgs, TData>
 
         const machine = this.getMachine();
         if (machine.state.inFlight?.abortController !== controller) return;
+        run?.next(data);
 
         switch (machine.status) {
           case "pending":
@@ -323,31 +345,33 @@ export class QueryCacheEntry<TArgs, TData>
         }
       },
       error: (error: unknown) => {
-        removeListener();
         if (controller.signal.aborted) return;
         const machine = this.getMachine();
         if (!Machine.isRunning(machine) || machine.state.inFlight.abortController !== controller) return;
+        run?.reject(error);
         this._settle(machine.fail(this._normalizeError(error)), "[rxt] Stream error");
       },
       complete: () => {
-        removeListener();
         if (controller.signal.aborted) return;
         const machine = this.getMachine();
         if (!Machine.isRunning(machine) || machine.state.inFlight.abortController !== controller) return;
         if (!hasEmitted) {
-          this._settle(machine.fail(this._normalizeError(new EmptyStreamError())), "[rxt] Stream empty");
+          const error = new EmptyStreamError();
+          run?.reject(error);
+          this._settle(machine.fail(this._normalizeError(error)), "[rxt] Stream empty");
         } else {
+          run?.complete();
           this._settle(machine.closeStream(), "[rxt] Stream complete");
         }
       },
     });
 
-    if (controller.signal.aborted) {
-      subscription.unsubscribe();
-      return;
-    }
-
-    if (subscription.closed) return;
-    controller.signal.addEventListener("abort", listener, { once: true });
+    const listener = () => subscription.unsubscribe();
+    subscription.add(() => {
+      controller.signal.removeEventListener("abort", listener);
+      run?.teardown();
+    });
+    if (controller.signal.aborted) subscription.unsubscribe();
+    else if (!subscription.closed) controller.signal.addEventListener("abort", listener, { once: true });
   }
 }
