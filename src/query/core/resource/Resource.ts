@@ -36,9 +36,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   private readonly _cache = unstable_KeyedSignal.state<QueryCacheEntry<TArgs, TData>>();
 
   private readonly _queryFn: (args: TArgs, abortSignal: AbortSignal) => TQueryFnResult<TData>;
-  readonly _key: string | undefined;
-  /** @internal Read by Snapshotter.getSnapshot to skip non-snapshotable resources. */
-  readonly _snapshotable: boolean;
   private readonly _retentionTime: IResourceConfig<TArgs, TData>["retentionTime"];
   private readonly _serializeArgs: (args: TArgs) => string;
   private readonly _mapError: TMapError;
@@ -48,6 +45,13 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   private readonly _invalidateInFlight: TInFlightPolicy | undefined;
   private readonly _beforeDevtoolsPush: IResourceConfig<TArgs, TData>["beforeDevtoolsPush"];
 
+  /** @internal */
+  readonly _key: string | undefined;
+  /** @internal */
+  readonly _snapshotable;
+  /** @internal */
+  readonly _placeholderData;
+
   // One time error flag.
   private _streamPatchWarned = false;
 
@@ -56,7 +60,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   ) {
     this._queryFn = config.queryFn;
     this._key = config.key;
-    this._snapshotable = config.snapshotable ?? true;
     this._retentionTime = config.retentionTime;
     this._serializeArgs = config.serializeArgs;
     this._mapError = config.mapError ?? ((error) => error);
@@ -65,6 +68,9 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     this._allowStreamPatches = config.allowStreamPatches ?? false;
     this._invalidateInFlight = config.invalidateInFlight;
     this._beforeDevtoolsPush = config.beforeDevtoolsPush;
+
+    this._snapshotable = config.snapshotable ?? true;
+    this._placeholderData = config.placeholderData;
 
     if (config.snapshot) {
       for (const [key, snap] of Object.entries(config.snapshot.entries)) {
@@ -106,14 +112,8 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     if (doInitiate) {
       return this._createEntry(keyed);
     }
-    return null;
-  }
 
-  /**
-   * Synchronously return the cache entry for an already-serialized key.
-   */
-  getEntryByKey(key: string): QueryCacheEntry<TArgs, TData> | null {
-    return this._cache.get(key) ?? null;
+    return null;
   }
 
   /**
@@ -250,14 +250,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     );
   }
 
-  /**
-   * State of the cache entry for the given arguments.
-   *
-   * The SWR state of a single entry: the same fields and flags, with
-   * `dataSource` narrowed to `none | current` (one entry has neither previous
-   * nor placeholder data) and no methods. Its matrix rows are 1, 2, 5, 6, 7,
-   * 9, 10 and 12 — see `docs/query/api/resource-clutch.md`.
-   */
   getState(args: TArgsOrVoid<TArgs>): TResourceEntryState<TArgs, TData, TError> {
     const entry = this.getEntry(args, false);
 
@@ -269,11 +261,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     return buildEntryState<TArgs, TData, TError>(entry.keyedArgs.value, entry.peek());
   }
 
-  /**
-   * Clear all cache entries. Each entry is completed and leaves the cache on
-   * its own completion; an entry a reader re-creates meanwhile (e.g. an
-   * effect over `getEntry$(args, true)`) belongs to the fresh cache and stays.
-   */
   reset(): void {
     // Iterate a snapshot: completing an entry can re-create one in the live map.
     for (const entry of [...this._cache.values()]) {
@@ -283,15 +270,11 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
 
   // ==================== Private ====================
 
-  /**
-   * One-time warning for optimistic patches created while a query stream is
-   * open (see `allowStreamPatches`). Wired into every entry as `onStreamPatch`.
-   */
   private _warnStreamPatch = (): void => {
     if (this._streamPatchWarned) return;
     this._streamPatchWarned = true;
     console.warn(
-      `[rx-toolkit] createPatch() on resource "${this._key ?? "<unnamed>"}" while its query stream is open: `
+      `[rxt] createPatch() on resource "${this._key ?? "<unnamed>"}" while its query stream is open: `
       + "every emission rebases over active patches, and a committed patch dissolves into the next "
       + "emission's data. Set `allowStreamPatches: true` on the resource to acknowledge this and "
       + "suppress the warning.",
@@ -312,11 +295,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     this._fireOnCacheEntryAdded(entry);
   }
 
-  /**
-   * The retention option bound to one entry: the function form is re-expressed
-   * as a function of the entry's own raw record, which the entry evaluates on
-   * every `active → retention` transition.
-   */
   private _entryRetentionTime(keyed: TKeyed<TArgs>): IQueryCacheEntryOptions<TArgs, TData>["retentionTime"] {
     const configured = this._retentionTime;
     if (typeof configured !== "function") return configured;
