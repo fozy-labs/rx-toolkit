@@ -174,6 +174,26 @@ describe("QueryCacheEntry activation", () => {
 });
 
 describe("QueryCacheEntry.waitFor", () => {
+  it("recognizes a loaded null as data even during and after a failed refresh", async () => {
+    const { entry, sources } = streams<number | null>();
+    const loaded = entry.waitFor(Predicate.isDataState);
+    sources[0].error("offline");
+    entry.retry();
+    sources[1].next(null);
+    await expect(byNextTurn(loaded)).resolves.toMatchObject({ payload: { status: "success", data: null } });
+
+    const release = entry.holdManually();
+    entry.invalidate();
+    await expect(byNextTurn(entry.waitFor(Predicate.isDataState))).resolves.toMatchObject({
+      payload: { status: "invalidating", data: null },
+    });
+    sources[2].error("offline");
+    await expect(byNextTurn(entry.waitFor(Predicate.isDataState))).resolves.toMatchObject({
+      payload: { status: "invalidate-error", data: null, error: "offline" },
+    });
+    release();
+  });
+
   it.each(["throw", "abort"])("rejects an initial predicate %s before activating a stale entry", async (kind) => {
     const { entry, requests } = promises({ initialState: { ...snapshot, isStale: true } });
     const controller = new AbortController();
@@ -532,6 +552,20 @@ describe("QueryCacheEntry outcomes", () => {
     expect(entry.peek()).toBe(replacement);
   });
 
+  it("does not publish an error if its controller is aborted during mapping", async () => {
+    const { entry, requests } = promises({
+      mapError: () => {
+        entry.peek().inFlight!.abortController.abort();
+        return "mapped";
+      },
+    });
+    const pending = entry.peek();
+    requests[0].reject(new Error("offline"));
+    await flushMicrotasks();
+    expect(requests[0].signal.aborted).toBe(true);
+    expect(entry.peek()).toBe(pending);
+  });
+
   it("keeps a stream open after an effect throws on the first emission", async () => {
     const report = vi.spyOn(console, "error").mockImplementation(() => {});
     const reaction = new Error("effect");
@@ -838,6 +872,21 @@ describe("Open streams", () => {
 });
 
 describe("Optimistic patches", () => {
+  it("discards an emission if the stream closes during patch replay", () => {
+    const { entry, sources } = streams<{ count: number }>();
+    const [source] = sources;
+    const signal = entry.peek().inFlight!.abortController.signal;
+    source.next({ count: 1 });
+    entry.createPatch((draft) => {
+      if (draft.count === 5) source.complete();
+      draft.count++;
+    });
+
+    source.next({ count: 5 });
+    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "success", data: { count: 2 } } });
+    expect(signal.aborted).toBe(true);
+  });
+
   it("refuses a patch before there is data", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { entry } = promises();
