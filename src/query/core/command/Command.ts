@@ -114,7 +114,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     // the single fail() boundary. The handles belong to the first run: the
     // run that settles first takes them, any later one settles none.
     let patchHandles: TLinkedPatch[] = [];
-    let optimisticApplied = false;
+    let firstRun = true;
 
     const settleLinks = (outcome: PromiseSettledResult<TData>): void => {
       const handles = patchHandles;
@@ -126,7 +126,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     // completed where the new entry is registered, inside one batch below.
     const existing = this._cache.get(resolvedEntryKey);
 
-    let entry!: QueryCacheEntry<TArgs, TData>;
+    let entry: QueryCacheEntry<TArgs, TData>;
     const mapError = (error: unknown) => this._mapError(error, {
       source: "command",
       args,
@@ -144,7 +144,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     // entry: a `retentionTime` policy sees `success` or `error`, never
     // `pending`.
     const holdUntilSettled = (): Promise<TData> => {
-      return entry.waitFor(Predicate.isNotRunning, { hold: true }).then(
+      return entry.waitFor(Predicate.isSettled, { hold: true }).then(
         ({ payload }) => {
           if (payload.status === "success") return payload.data;
           throw payload.error;
@@ -185,7 +185,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
       // so command timing is unchanged when no async id generator is configured.
       if (!(minted instanceof Promise)) {
         requestId = minted;
-        return this._queryFn(args, minted);
+        return sendOnceMinted(minted, signal);
       }
 
       // Async generator: mint once and cache the resolved id. Don't cache a
@@ -209,9 +209,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
       // one point where the invariants converge: the rejection flows into
       // the settle handler below (rolling back the already-applied
       // optimistic patches) and back through `_execute` (transitioning the
-      // entry to `error`), so execute() keeps its always-returns-a-Promise
-      // contract instead of throwing out of the QueryCacheEntry
-      // constructor and stranding the patches.
+      // entry to `error`) without stranding the patches.
       let promise: Promise<TData>;
       try {
         // Applied once per execute, not per run: a retry runs after
@@ -219,12 +217,15 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
         // re-apply them. A throwing optimisticUpdate rolls back its own
         // partial patches inside applyOptimisticPatches, leaving
         // patchHandles empty — the rejected settle below is then a no-op.
-        if (!optimisticApplied) {
-          optimisticApplied = true;
+        if (firstRun) {
+          firstRun = false;
           patchHandles = linkManager.applyOptimisticPatches(args);
+        } else {
+          // The first run is held by execute(); a retry needs its own hold.
+          void holdUntilSettled().catch(() => {});
         }
 
-        promise = runQueryFn(signal);
+        promise = signal.aborted ? Promise.reject(abortReason(signal)) : runQueryFn(signal);
       } catch (error) {
         promise = Promise.reject(error);
       }
@@ -233,19 +234,14 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
       // links are settled by the time `execute()` resolves.
       // A retry that succeeds applies update patches and invalidation only;
       // one that fails has nothing to settle.
-      //
-      // A retry holds the entry like the first run does (see holdUntilSettled);
-      // the first run is held once the entry exists.
-      if (entry) void holdUntilSettled().catch(() => {});
-
       // The entry aborts the run only when it is removed — a re-execute with
       // the same key, reset() / resetAll(). The mutation is then
       // dropped like a failed one: its optimistic patches roll back at once,
       // and a result that still arrives applies no link — the cache it would
       // write into may already belong to someone else (a reset on logout).
-      signal.addEventListener("abort", () => settleLinks({ status: "rejected", reason: abortReason(signal) }), {
-        once: true,
-      });
+      const onAbort = () => settleLinks({ status: "rejected", reason: abortReason(signal) });
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
       promise.then(
         (value) => {
           if (!signal.aborted) settleLinks({ status: "fulfilled", value });
@@ -258,7 +254,6 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
       return promise;
     };
 
-    // Create QueryCacheEntry — auto-executes wrappedQueryFn in constructor
     entry = new QueryCacheEntry<TArgs, TData>(
       {
         queryFn: wrappedQueryFn,
@@ -283,11 +278,12 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     // between is never published. An `idle` would otherwise flash between
     // `success` and `pending` on every repeat save.
     Batcher.run(() => {
-      existing?.complete();
       this._cache.set(resolvedEntryKey, entry);
+      existing?.complete();
+      entry.start();
     });
 
-    this._fireOnCacheEntryAdded(entry);
+    if (!entry.isCompleted) this._fireOnCacheEntryAdded(entry);
 
     return firstResult;
   }

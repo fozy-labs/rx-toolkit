@@ -56,6 +56,20 @@ function createLinkedResource<TArgs = number, TData = string>(
 // ==================== execute ====================
 
 describe("Command.execute", () => {
+    it("keeps a replacement started from onQueryStarted under the same entry key", async () => {
+        let replacement!: Promise<string>;
+        const command = createCommand({
+            queryFn: async (arg) => arg,
+            onQueryStarted: (arg) => {
+                if (arg === "old") replacement = command.execute("new", "key");
+            },
+        });
+
+        await expect(command.execute("old", "key")).rejects.toBeInstanceOf(CacheEntryRemovedError);
+        await expect(replacement).resolves.toBe("new");
+        expect(command.getEntry("key")!.peek().payload.data).toBe("new");
+    });
+
     it("calls queryFn with provided args and resolves with result", async () => {
         const queryFn = vi.fn(async (args: string) => `result-${args}`);
         const command = createCommand<string, string>({ queryFn });
@@ -2682,6 +2696,20 @@ describe("Command — a mutation whose entry is removed mid-flight", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(command.getEntry("k")).toBeNull();
         reader.unsubscribe();
+    });
+
+    it("a reset during synchronous request id generation rolls back the patch without sending the mutation", async () => {
+        const queryFn = vi.fn(async () => "ok");
+        const { command, resource } = await setup(queryFn, {
+            generateRequestId: () => {
+                command.reset();
+                return "id-1";
+            },
+        });
+
+        await expect(command.execute("a", "k")).rejects.toBeInstanceOf(CacheEntryRemovedError);
+        expect(queryFn).not.toHaveBeenCalled();
+        expect(resource.getState(1).data).toEqual({ note: "server" });
     });
 
     it("an async request id still being minted when the entry is removed: the mutation is never sent", async () => {

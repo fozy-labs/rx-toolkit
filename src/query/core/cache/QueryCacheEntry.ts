@@ -47,7 +47,7 @@ export interface IQueryCacheEntryOptions<TArgs, TData> {
   queryFn: (keyedArgs: TKeyed<TArgs>, signal: AbortSignal) => TQueryFnResult<TData>;
   onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
   mapError?: (error: unknown) => unknown;
-  /** Suppresses the initial request. A stale entry loads on its first hold. */
+  /** Seed the entry without a request. A stale entry loads on its first hold. */
   initialState?:
     | { status: "pending"; args: TArgs; isStale: true }
     | { status: "success"; args: TArgs; isStale: boolean; data: TData; updatedAt?: number };
@@ -107,11 +107,14 @@ export class QueryCacheEntry<TArgs, TData>
     this._onStreamPatch = options.onStreamPatch;
     this._invalidateInFlight = options.invalidateInFlight ?? "cancel";
     this._beforeInvalidate = options.beforeInvalidate;
+  }
 
-    if (!options.initialState) {
-      const machine = this.getMachine();
-      if (machine.status === "pending") this._runQuery(machine);
-    }
+  /** Start a cold entry after its owner has registered it and attached any waiters. */
+  start(): void {
+    if (this.isCompleted) return;
+    const machine = this.getMachine();
+    if (machine.status !== "pending" || machine.state.inFlight || machine.state.payload.isStale) return;
+    this._runQuery(machine);
   }
 
   invalidate(opts?: TInvalidateOptions, actionName?: string): void {

@@ -56,11 +56,13 @@ function createEntry<TArgs, TData>(
         keyedArgs: IQueryCacheEntryOptions<TArgs, TData>["keyedArgs"];
     },
 ) {
-    return new QueryCacheEntry<TArgs, TData>({
+    const entry = new QueryCacheEntry<TArgs, TData>({
         retentionTime: false,
         devtoolsKeyPrefix: "user",
         ...overrides,
     });
+    entry.start();
+    return entry;
 }
 
 afterEach(() => {

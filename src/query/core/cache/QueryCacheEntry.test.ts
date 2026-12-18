@@ -19,7 +19,9 @@ type Run = TQueryStartedContext<number, number>;
 const snapshot = { status: "success" as const, args: 1, data: 10, isStale: false };
 
 function createEntry<T>(queryFn: IQueryCacheEntryOptions<number, T>["queryFn"], options: Partial<Options<T>> = {}) {
-  return new QueryCacheEntry({ keyedArgs: toKeyed(1), retentionTime: false, ...options, queryFn });
+  const entry = new QueryCacheEntry({ keyedArgs: toKeyed(1), retentionTime: false, ...options, queryFn });
+  entry.start();
+  return entry;
 }
 
 // Each request deliberately ignores cancellation so tests can deliver late responses.
@@ -55,6 +57,20 @@ afterEach(() => {
 });
 
 describe("QueryCacheEntry activation", () => {
+  it("waits for an explicit start and never starts a second request or a removed entry", () => {
+    const queryFn = vi.fn(async () => 1);
+    const entry = new QueryCacheEntry({ keyedArgs: toKeyed(1), retentionTime: false, queryFn });
+    expect(queryFn).not.toHaveBeenCalled();
+    entry.start();
+    entry.start();
+    expect(queryFn).toHaveBeenCalledOnce();
+
+    const removed = new QueryCacheEntry({ keyedArgs: toKeyed(2), retentionTime: false, queryFn });
+    removed.complete();
+    removed.start();
+    expect(queryFn).toHaveBeenCalledOnce();
+  });
+
   it("does not start a request cancelled by a subscriber during publication", () => {
     const { entry, requests } = promises({ initialState: snapshot });
     entry.obs.subscribe(({ payload }) => {

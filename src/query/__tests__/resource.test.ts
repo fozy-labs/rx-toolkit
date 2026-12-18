@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
 import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/helpers/unhandled-rejections";
+import { createApi } from "@/query/api/createApi";
 import type { QueryCacheEntry } from "@/query/core/cache/QueryCacheEntry";
 import { CacheEntryRemovedError } from "@/query/core/errors";
 import { pendingEntryPayload } from "@/query/core/machine/machine-helpers";
@@ -2122,6 +2123,57 @@ describe("onQueryStarted lifecycle", () => {
 // ==================== Concurrent triggers ====================
 
 describe("Concurrent triggers", () => {
+    it.each(["ensure", "fetch"] as const)("a nested ensure joins the first %s during onQueryStarted", async (method) => {
+        let calls = 0;
+        let nested!: Promise<number>;
+        const resource = createResource<number, number>({
+            queryFn: async () => ++calls,
+            onQueryStarted: (args) => {
+                if (calls === 1) nested = resource.ensure(args);
+            },
+        });
+
+        const first = resource[method](1);
+        await expect(Promise.all([first, nested])).resolves.toEqual([1, 1]);
+        expect(calls).toBe(1);
+    });
+
+    it.each(["ensure", "fetch"] as const)("resetAll during the first %s cancels the entry before publication", async (method) => {
+        const api = createApi();
+        const added = vi.fn();
+        let signal!: AbortSignal;
+        const resource = api.createResource<number, string>({
+            queryFn: async (_, current) => {
+                signal = current;
+                return "old";
+            },
+            onQueryStarted: () => api.resetAll(),
+            onCacheEntryAdded: added,
+        });
+
+        await expect(resource[method](1)).rejects.toBeInstanceOf(CacheEntryRemovedError);
+        expect(signal.aborted).toBe(true);
+        expect(resource.getEntry(1)).toBeNull();
+        expect(added).not.toHaveBeenCalled();
+    });
+
+    it("getEntry exposes the running entry to queryFn before any lifecycle hooks", async () => {
+        let nested!: Promise<number>;
+        let calls = 0;
+        const resource = createResource<number, number>({
+            queryFn: async (args) => {
+                const result = ++calls;
+                if (result === 1) nested = resource.ensure(args);
+                return result;
+            },
+        });
+
+        const entry = resource.getEntry(1, true);
+        await expect(nested).resolves.toBe(1);
+        expect(calls).toBe(1);
+        expect(resource.getEntry(1)).toBe(entry);
+    });
+
     it("concurrent triggers with same args return same entry", () => {
         const resource = createResource<number, string>({
             queryFn: () => new Promise(() => {}), // never resolves

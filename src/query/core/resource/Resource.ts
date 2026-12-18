@@ -1,4 +1,4 @@
-import { Signal, unstable_KeyedSignal } from "@/signals";
+import { Batcher, Signal, unstable_KeyedSignal } from "@/signals";
 import { untracked } from "@/signals/base/untracked";
 
 import { abortReason } from "../../lib/abortReason";
@@ -181,11 +181,10 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     if (signal?.aborted) throw abortReason(signal);
 
     const keyed = this.toKeyed(args);
-    const existing = this._cache.get(keyed.key);
-    const entry = existing ?? this._createEntry(keyed);
+    const entry = this._cache.get(keyed.key);
+    if (!entry) return this._load(keyed, signal);
 
-    // A cold stream may already have failed synchronously. Only retry a prior failure.
-    if (existing?.peek().payload.status === "error") existing.retry();
+    if (entry.peek().payload.status === "error") entry.retry();
 
     let state = entry.peek();
     if (Predicate.isLoaded(state)) {
@@ -206,10 +205,8 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     if (signal?.aborted) throw abortReason(signal);
 
     const keyed = this.toKeyed(args);
-    const existing = this._cache.get(keyed.key);
-    // Start a cold query on the wait's first hold so even a synchronous
-    // stream cannot emit before we are listening.
-    const entry = existing ?? this._buildEntry(keyed, { status: "pending", args: keyed.value, isStale: true });
+    const entry = this._cache.get(keyed.key);
+    if (!entry) return this._load(keyed, signal);
     const before = entry.peek();
     const join = before.inFlight && inFlight === "join";
 
@@ -225,10 +222,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
       { hold: true, signal },
     );
 
-    if (!existing) {
-      // Register only after the wait: a cache observer can also take the first hold.
-      this._registerEntry(entry);
-    } else if (!join && entry.peek() === before) {
+    if (!join && entry.peek() === before) {
       // Taking the hold may have already started a marked entry's refresh.
       if (before.payload.status === "error") entry.retry();
       else entry.invalidate({ inFlight });
@@ -281,6 +275,16 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     );
   };
 
+  private async _load(keyed: TKeyed<TArgs>, signal?: AbortSignal): Promise<TData> {
+    const entry = this._buildEntry(keyed);
+    // A synchronous stream can deliver several values before start() returns.
+    const result = entry.waitFor(Predicate.isSettled, { hold: true, signal });
+    this._registerEntry(entry);
+    const { payload } = await result;
+    if (payload.status !== "success") throw payload.error;
+    return payload.data;
+  }
+
   private _createEntry(
     keyed: TKeyed<TArgs>,
     initialState?: IQueryCacheEntryOptions<TArgs, TData>["initialState"],
@@ -291,8 +295,12 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   }
 
   private _registerEntry(entry: QueryCacheEntry<TArgs, TData>): void {
-    this._cache.set(entry.keyedArgs.key, entry);
-    this._fireOnCacheEntryAdded(entry);
+    // The producer and its hooks can re-enter the cache before start() returns.
+    Batcher.run(() => {
+      this._cache.set(entry.keyedArgs.key, entry);
+      entry.start();
+    });
+    if (!entry.isCompleted) this._fireOnCacheEntryAdded(entry);
   }
 
   private _entryRetentionTime(keyed: TKeyed<TArgs>): IQueryCacheEntryOptions<TArgs, TData>["retentionTime"] {
@@ -305,7 +313,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     keyed: TKeyed<TArgs>,
     initialState?: IQueryCacheEntryOptions<TArgs, TData>["initialState"],
   ): QueryCacheEntry<TArgs, TData> {
-    let entry!: QueryCacheEntry<TArgs, TData>;
+    let entry: QueryCacheEntry<TArgs, TData>;
 
     const wrappedQueryFn = (keyedArgs: TKeyed<TArgs>, signal: AbortSignal): TQueryFnResult<TData> => {
       try {
@@ -339,7 +347,9 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
         beforeDevtoolsPush: this._beforeDevtoolsPush,
         onStreamPatch: this._allowStreamPatches ? undefined : this._warnStreamPatch,
         onQueryStarted: this._onQueryStarted,
-        onComplete: () => this._cache.delete(keyed.key),
+        onComplete: () => {
+          if (this._cache.get(keyed.key) === entry) this._cache.delete(keyed.key);
+        },
       },
     );
 
