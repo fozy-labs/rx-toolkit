@@ -20,14 +20,10 @@ export type TArgsOrVoidOrSkip<TArgs> = TArgs extends void ? void | typeof SKIP :
  */
 export type TQueryEntryStatus = "pending" | "success" | "error" | "invalidating" | "invalidate-error";
 
+/** Live read-only view of the current request. */
 export type TInFlight = {
-  isStreamReceived: false;
-  abortController: AbortController;
-};
-
-export type TInFlightStream = {
-  isStreamReceived: true;
-  abortController: AbortController;
+  readonly signal: AbortSignal;
+  readonly isStream: boolean;
 };
 
 // In the in-flight states (`pending`, `invalidating`) `error` is the failure the
@@ -44,7 +40,7 @@ export interface TQueryEntryPendingState<TArgs> {
     updatedAt: null;
     isStale: boolean;
   };
-  inFlight: TInFlight | TInFlightStream | null;
+  inFlight: TInFlight | null;
 }
 
 export interface TQueryEntrySuccessState<TArgs, TData> {
@@ -57,7 +53,7 @@ export interface TQueryEntrySuccessState<TArgs, TData> {
     patchState: TPatchState<TData> | null;
     isStale: boolean;
   };
-  inFlight: TInFlightStream | null;
+  inFlight: TInFlight | null;
 }
 
 export interface TQueryEntryErrorState<TArgs> {
@@ -82,7 +78,7 @@ export interface TQueryEntryInvalidatingState<TArgs, TData> {
     patchState: TPatchState<TData> | null;
     isStale: boolean;
   };
-  inFlight: TInFlight | TInFlightStream | null;
+  inFlight: TInFlight | null;
 }
 
 export interface TQueryEntryInvalidateErrorState<TArgs, TData> {

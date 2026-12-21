@@ -1,0 +1,17 @@
+export const QueryActions = {
+  markRunningStale: "[rxt] Invalidate: Mark running query as stale",
+  invalidating: "[rxt] Invalidating...",
+  abortInactive: "[rxt] Invalidate: abort inactive query",
+  markInactiveStale: "[rxt] Invalidate: Mark inactive query as stale",
+  retry: "[rxt] Retry",
+  patch: "[rxt] Patch",
+  patchSettled: "[rxt] Patch-settled",
+  loaded: "[rxt] Query loaded",
+  invalidated: "[rxt] Query invalidated",
+  error: "[rxt] Query error",
+  streamEmit: "[rxt] Stream emit data",
+  streamEmpty: "[rxt] Stream empty",
+  streamError: "[rxt] Stream error",
+  streamComplete: "[rxt] Stream complete",
+  discardFailedWrite: "[rxt] Discard failed query write",
+} as const;

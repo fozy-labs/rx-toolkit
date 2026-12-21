@@ -71,7 +71,7 @@ export function buildDataState<TArgs, TData>(
     case "success": {
       return {
         payload: { ...fields, status, error: null },
-        inFlight: inFlight?.isStreamReceived ? inFlight : null,
+        inFlight: inFlight?.isStream ? inFlight : null,
       };
     }
     case "invalidating": {
@@ -180,7 +180,7 @@ export function replayPatches<TArgs, TData, TStatus extends TDataStatus>(
 
   if (!result.ok) {
     const state = consistencyViolation(currentState);
-    if (state.inFlight?.isStreamReceived === false) {
+    if (state.inFlight && !state.inFlight.isStream) {
       state.inFlight = null;
       state.payload.isStale = true;
     }

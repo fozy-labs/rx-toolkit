@@ -72,6 +72,25 @@ afterEach(() => {
 // ==================== Action names ====================
 
 describe("query devtools — action names", () => {
+    it.each([false, true])("only sends the public run view to devtools (transform: %s)", (transform) => {
+        const devtools = installDevtools();
+        const values: unknown[] = [];
+        const entry = createEntry({
+            keyedArgs: toKeyed(1),
+            queryFn: () => new Promise<number>(() => {}),
+            beforeDevtoolsPush: transform ? (state, push, action) => {
+                values.push(state);
+                push(state, action);
+            } : undefined,
+        });
+        if (transform) expect(values.at(-1)).toBe(entry.peek());
+        expect(devtools.created).toHaveLength(1);
+        expect(devtools.pushes).toHaveLength(1);
+        expect(devtools.pushes[0].value).toBe(entry.peek());
+        expect(entry.peek().inFlight).toStrictEqual({ signal: expect.any(AbortSignal), isStream: false });
+        entry.complete();
+    });
+
     it('labels a settled query as "success"', async () => {
         const devtools = installDevtools();
         const resource = createResource<number, string>({

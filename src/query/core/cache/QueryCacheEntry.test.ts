@@ -57,13 +57,50 @@ afterEach(() => {
 });
 
 describe("QueryCacheEntry activation", () => {
+  it("shares the public request state across reads, hooks, waits and synchronous stream delivery", async () => {
+    const writes = vi.fn();
+    const seen = vi.fn();
+    let signal!: AbortSignal;
+    const entry = new QueryCacheEntry<number, number>({
+      keyedArgs: toKeyed(1), retentionTime: false,
+      hooks: [{ onChange: writes }],
+      queryFn: (_, current) => {
+        signal = current;
+        return new Observable((subscriber) => subscriber.next(1));
+      },
+    });
+    const waiting = entry.waitFor((state) => !!state.inFlight);
+    const sub = entry.value$.obs.subscribe(seen);
+    entry.start();
+    const pending = await waiting;
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(writes.mock.calls[0][0]).toBe(pending);
+    expect(pending.inFlight).toStrictEqual({ signal, isStream: true });
+    expect(entry.peek().inFlight).toBe(pending.inFlight);
+    expect(entry.value$()).toBe(entry.peek());
+    expect(entry.value$.peek()).toBe(entry.peek());
+    expect(seen.mock.calls.at(-1)?.[0]).toBe(entry.peek());
+    expect(entry.state$.peek()).toBe(entry.peek());
+    expect(entry.peek().payload.data).toBe(1);
+    sub.unsubscribe();
+    entry.complete();
+  });
+
   it("waits for an explicit start and never starts a second request or a removed entry", () => {
     const queryFn = vi.fn(async () => 1);
-    const entry = new QueryCacheEntry({ keyedArgs: toKeyed(1), retentionTime: false, queryFn });
+    const args = { id: 1 };
+    const entry = new QueryCacheEntry({ keyedArgs: toKeyed(args), retentionTime: false, queryFn });
+    const initial = entry.peek();
+    expect(initial.payload.args).toBe(args);
     expect(queryFn).not.toHaveBeenCalled();
     entry.start();
     entry.start();
     expect(queryFn).toHaveBeenCalledOnce();
+    expect(entry.peek().payload.args).toBe(args);
+    expect(initial).toEqual({
+      payload: { status: "pending", args, data: null, error: null, updatedAt: null, isStale: false },
+      inFlight: null,
+    });
 
     const removed = new QueryCacheEntry({ keyedArgs: toKeyed(2), retentionTime: false, queryFn });
     removed.complete();
@@ -428,6 +465,31 @@ describe("QueryCacheEntry outcomes", () => {
     expect(mapError).not.toHaveBeenCalled();
   });
 
+  it("settles held waits with the original rejection and allows retry when mapError throws", async () => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const raw = new Error("offline");
+    const mapperFailure = new Error("broken mapper");
+    const runs: Run[] = [];
+    const { entry, requests } = promises({
+      mapError: () => { throw mapperFailure; },
+      onQueryStarted: (_, run) => { runs.push(run); },
+    });
+    const settled = entry.waitFor(Predicate.isSettled, { hold: true });
+    requests[0].reject(raw);
+
+    await expect(byNextTurn(runs[0].$queryFulfilled)).rejects.toBe(raw);
+    const failed = await byNextTurn(settled);
+    expect(failed.payload.error).toBe(raw);
+    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "error", isStale: false } });
+    expect(entry.isActive).toBe(false);
+    expect(report).toHaveBeenCalledWith(expect.any(String), mapperFailure);
+
+    expect(entry.retry()).toBe(true);
+    requests[1].resolve(42);
+    await expect(byNextTurn(runs[1].$queryFulfilled)).resolves.toEqual({ data: 42 });
+    expect(entry.peek().payload).toMatchObject({ status: "success", data: 42, error: null });
+  });
+
   it.each(["sync", "async"])("isolates a failing %s lifecycle hook", async (kind) => {
     const failure = new Error("hook");
     const entry = createEntry(async () => 1, {
@@ -471,7 +533,7 @@ describe("QueryCacheEntry outcomes", () => {
     }
   });
 
-  it.each(["promise", "stream", "open", "error"])("discards a failed %s write without reporting success", async (kind) => {
+  it.each(["promise", "stream", "error"])("discards a failed %s write without reporting success", async (kind) => {
     const report = vi.spyOn(console, "error").mockImplementation(() => {});
     const failure = new Error("write failed");
     const raw = new Error("producer");
@@ -483,8 +545,8 @@ describe("QueryCacheEntry outcomes", () => {
       return stream;
     }, {
       hooks: [{
-        onChange: ({ payload, inFlight }) => {
-          if (kind === "open" ? inFlight?.isStreamReceived : payload.status !== "pending") throw failure;
+        onChange: ({ payload }) => {
+          if (payload.status !== "pending") throw failure;
         },
       }],
       onQueryStarted: (_, ctx) => { run = ctx; },
@@ -517,7 +579,7 @@ describe("QueryCacheEntry outcomes", () => {
     expect(report).toHaveBeenCalledWith(expect.any(String), failure);
     expect(requests).toHaveLength(2);
     expect(requests[1].signal.aborted).toBe(false);
-    expect(entry.peek().inFlight?.abortController.signal).toBe(requests[1].signal);
+    expect(entry.peek().inFlight?.signal).toBe(requests[1].signal);
     requests[1].resolve(2);
     await flushMicrotasks();
     expect(entry.peek().payload.data).toBe(2);
@@ -532,7 +594,7 @@ describe("QueryCacheEntry outcomes", () => {
     });
     const { payload } = entry.peek();
     if (payload.status !== "pending") throw new Error("Expected an initial load");
-    const replacement = { payload, inFlight: { isStreamReceived: false as const, abortController: new AbortController() } };
+    const replacement = { payload, inFlight: null };
     entry.set(replacement);
     await expect(byNextTurn(milestones(run))).resolves.toEqual(Array(3).fill({
       status: "rejected", reason: expect.objectContaining({ name: "AbortError" }),
@@ -544,13 +606,31 @@ describe("QueryCacheEntry outcomes", () => {
     expect(entry.peek()).toBe(replacement);
   });
 
-  it("preserves a request when a direct write keeps its controller", async () => {
+  it("preserves a request when a direct write keeps its public run", async () => {
     const { entry, requests } = promises();
-    entry.set({ ...entry.peek() });
+    const state = { ...entry.peek() };
+    entry.set(state);
+    expect(entry.peek()).toBe(state);
     expect(requests[0].signal.aborted).toBe(false);
     requests[0].resolve(2);
     await flushMicrotasks();
     expect(entry.peek().payload.data).toBe(2);
+  });
+
+  it("rejects foreign and obsolete run views without cancelling the current request", () => {
+    const { entry, requests } = promises();
+    const other = promises();
+    const previous = entry.peek();
+    entry.holdManually();
+    entry.invalidate();
+    const current = entry.peek();
+    expect(() => entry.set(other.entry.peek())).toThrow(TypeError);
+    expect(() => entry.set(previous)).toThrow(TypeError);
+    expect(entry.peek()).toBe(current);
+    expect(requests[1].signal.aborted).toBe(false);
+    expect(other.requests[0].signal.aborted).toBe(false);
+    entry.complete();
+    other.entry.complete();
   });
 
   it("does not overwrite a replacement made during error mapping", async () => {
@@ -568,10 +648,10 @@ describe("QueryCacheEntry outcomes", () => {
     expect(entry.peek()).toBe(replacement);
   });
 
-  it("does not publish an error if its controller is aborted during mapping", async () => {
+  it("does not publish an error if the entry is removed during mapping", async () => {
     const { entry, requests } = promises({
       mapError: () => {
-        entry.peek().inFlight!.abortController.abort();
+        entry.complete();
         return "mapped";
       },
     });
@@ -613,7 +693,71 @@ describe("QueryCacheEntry outcomes", () => {
       },
     });
     expect(subscribe).not.toHaveBeenCalled();
-    await expect(byNextTurn(run.$queryFulfilled)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(byNextTurn(milestones(run))).resolves.toEqual(Array(3).fill({
+      status: "rejected", reason: expect.objectContaining({ name: "AbortError" }),
+    }));
+  });
+
+  it("runs the hook before synchronous emissions without tracking producer, hook or subscription reads", () => {
+    const token = Signal.state(1);
+    const events: string[] = [];
+    const entry = new QueryCacheEntry<number, number>({
+      keyedArgs: toKeyed(1),
+      retentionTime: false,
+      queryFn: () => {
+        events.push(`query ${token()}`);
+        return new Observable((subscriber) => {
+          events.push(`subscribe ${token()}`);
+          subscriber.next(2);
+          subscriber.complete();
+        });
+      },
+      onQueryStarted: () => { events.push(`hook ${token()}`); },
+    });
+    const effect = Signal.effect(() => {
+      entry.start();
+      events.push(`returned ${entry.peek().payload.data}`);
+    });
+    token.set(2);
+    effect.unsubscribe();
+    expect(events).toEqual(["query 1", "hook 1", "subscribe 1", "returned 2"]);
+    expect(entry.peek().inFlight).toBeNull();
+  });
+
+  it("keeps the first emission when an observer replaces the stream during subscribe", async () => {
+    const runs: Run[] = [];
+    const teardown = vi.fn();
+    const first = new Observable<number>((subscriber) => {
+      subscriber.next(1);
+      subscriber.next(99);
+      subscriber.complete();
+      return teardown;
+    });
+    const replacement = Promise.withResolvers<number>();
+    const query = vi.fn<IQueryCacheEntryOptions<number, number>["queryFn"]>()
+      .mockReturnValueOnce(first)
+      .mockReturnValueOnce(replacement.promise);
+    const entry = createEntry(query, {
+      initialState: snapshot,
+      onQueryStarted: (_, run) => { runs.push(run); },
+    });
+    const subscription = entry.obs.subscribe(({ payload }) => {
+      if (payload.status === "success" && payload.data === 1) entry.invalidate();
+    });
+    entry.invalidate();
+
+    expect(teardown).toHaveBeenCalledOnce();
+    expect(runs).toHaveLength(2);
+    expect(entry.peek().payload).toMatchObject({ status: "invalidating", data: 1 });
+    await expect(byNextTurn(milestones(runs[0]))).resolves.toEqual([
+      { status: "fulfilled", value: { data: 1 } },
+      { status: "fulfilled", value: 1 },
+      { status: "rejected", reason: expect.objectContaining({ name: "AbortError" }) },
+    ]);
+    replacement.resolve(2);
+    await expect(byNextTurn(runs[1].$queryStream.allReceived)).resolves.toBe(2);
+    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "success", data: 2 } });
+    subscription.unsubscribe();
   });
 
   it("rejects pending milestones on producer teardown without completion", async () => {
@@ -636,15 +780,21 @@ describe("QueryCacheEntry retry and invalidation", () => {
     const failure = new Error("offline");
     requests[0].reject(failure);
     await flushMicrotasks();
-    expect(entry.peek().payload).toMatchObject({ status: failed, data, error: failure });
+    const rejected = entry.peek();
+    const updatedAt = initialState ? expect.any(Number) : null;
+    expect(rejected).toMatchObject({ inFlight: null, payload: { status: failed, data, error: failure, updatedAt } });
 
     release();
     entry.invalidate();
     expect(entry.peek().payload).toMatchObject({ status: failed, isStale: true, error: failure });
     expect(entry.retry()).toBe(true);
-    expect(entry.peek().payload).toMatchObject({ status, isStale: false, error: failure, data });
-    requests[1].reject(failure);
+    expect(entry.peek().payload).toMatchObject({ status, isStale: false, error: failure, data, updatedAt });
+    const again = new Error("still offline");
+    requests[1].reject(again);
     await flushMicrotasks();
+    expect(entry.peek().payload.error).toBe(again);
+    expect(rejected.payload.error).toBe(failure);
+    expect(rejected.payload.isStale).toBe(false);
 
     entry.holdManually();
     entry.invalidate();
@@ -876,7 +1026,7 @@ describe("Open streams", () => {
     const complete = vi.fn();
     entry.obs.subscribe({ complete });
     const held = entry.waitFor(Predicate.isSuccess, { hold: true });
-    const signal = entry.peek().inFlight!.abortController.signal;
+    const signal = entry.peek().inFlight!.signal;
     entry.complete();
     await entry.$completed;
     await expect(held).rejects.toBeInstanceOf(CacheEntryRemovedError);
@@ -891,7 +1041,7 @@ describe("Optimistic patches", () => {
   it("discards an emission if the stream closes during patch replay", () => {
     const { entry, sources } = streams<{ count: number }>();
     const [source] = sources;
-    const signal = entry.peek().inFlight!.abortController.signal;
+    const signal = entry.peek().inFlight!.signal;
     source.next({ count: 1 });
     entry.createPatch((draft) => {
       if (draft.count === 5) source.complete();
@@ -903,13 +1053,111 @@ describe("Optimistic patches", () => {
     expect(signal.aborted).toBe(true);
   });
 
-  it("refuses a patch before there is data", () => {
+  it("refuses a patch before there is data, including after a failed first load", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { entry } = promises();
+    const { entry, sources } = streams();
     const patch = vi.fn();
+    expect(entry.createPatch(patch)).toBeNull();
+    sources[0].error("offline");
     expect(entry.createPatch(patch)).toBeNull();
     expect(patch).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("pending"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("error"));
+  });
+
+  it("publishes rebased data but gives the hook the first and last raw stream values", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(100);
+    const source = new Subject<{ count: number }>();
+    const initial = { count: 1 };
+    let run!: TQueryStartedContext<number, typeof initial>;
+    const entry = createEntry(() => source, {
+      initialState: { ...snapshot, data: initial, updatedAt: 0 },
+      onQueryStarted: (_, ctx) => {
+        run = ctx;
+        // A no-op on the snapshot may change incoming data.
+        ctx.entry.createPatch((draft) => { if (draft.count > 1) draft.count++; });
+      },
+    });
+    entry.holdManually();
+    entry.invalidate();
+    expect(entry.peek().payload).toMatchObject({ status: "invalidating", data: { count: 1 }, updatedAt: 0 });
+    const settled = vi.fn();
+    void run.$queryStream.allReceived.then(settled, settled);
+    const first = { count: 5 };
+    source.next(first);
+    const published = entry.peek();
+    await expect(byNextTurn(run.$queryFulfilled)).resolves.toEqual({ data: first });
+    await expect(byNextTurn(run.$queryStream.firstReceived)).resolves.toBe(first);
+    expect(published.payload).toMatchObject({ status: "success", data: { count: 6 }, updatedAt: 100 });
+
+    now.mockReturnValue(200);
+    const last = { count: 8 };
+    source.next(last);
+    await flushMicrotasks();
+    expect(settled).not.toHaveBeenCalled();
+    expect(entry.peek().payload).toMatchObject({ status: "success", data: { count: 9 }, updatedAt: 200 });
+    expect(published.payload).toMatchObject({ data: { count: 6 }, updatedAt: 100 });
+    now.mockReturnValue(300);
+    source.complete();
+    await expect(byNextTurn(run.$queryStream.allReceived)).resolves.toBe(last);
+    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { data: { count: 9 }, updatedAt: 200 } });
+  });
+
+  it.each(["retry", "invalidate"] as const)("preserves patches across a stream failure and %s", async (action) => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(100);
+    type Data = { count: number };
+    const runs: TQueryStartedContext<number, Data>[] = [];
+    const { entry, sources } = streams<Data>({
+      mapError: () => "mapped",
+      onQueryStarted: (_, run) => { runs.push(run); },
+    });
+    entry.holdManually();
+    sources[0].next({ count: 1 });
+    const pending = entry.createPatch((draft) => { draft.count++; })!;
+    const raw = new Error("disconnected");
+    now.mockReturnValue(200);
+    sources[0].error(raw);
+    await expect(byNextTurn(runs[0].$queryStream.allReceived)).rejects.toBe(raw);
+    await expect(byNextTurn(runs[0].$queryFulfilled)).resolves.toEqual({ data: { count: 1 } });
+    const failed = { status: "invalidate-error", error: "mapped", updatedAt: 100 };
+    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { ...failed, data: { count: 2 } } });
+    const edit = entry.createPatch((draft) => { draft.count += 10; })!;
+    expect(entry.peek().payload).toMatchObject({ ...failed, data: { count: 12 } });
+
+    entry[action]();
+    const refreshing = { status: "invalidating", error: action === "retry" ? "mapped" : null, updatedAt: 100 };
+    edit.commit();
+    expect(entry.peek().payload).toMatchObject({ ...refreshing, data: { count: 12 } });
+    // The server already includes the committed edit behind the pending one.
+    sources[1].next({ count: 20 });
+    expect(entry.peek().payload).toMatchObject({ status: "success", data: { count: 21 }, error: null, updatedAt: 200 });
+    pending.abort();
+    expect(entry.peek().payload).toMatchObject({ data: { count: 20 }, patchState: null });
+    sources[1].complete();
+    await expect(byNextTurn(runs[1].$queryStream.allReceived)).resolves.toEqual({ count: 20 });
+  });
+
+  it("folds settled edits in order and ignores a second settlement of each handle", () => {
+    const { entry } = promises({ initialState: { ...snapshot, data: { count: 1 } } });
+    const original = entry.peek();
+    const first = entry.createPatch((draft) => { draft.count++; })!;
+    const middle = entry.createPatch((draft) => { draft.count *= 10; })!;
+    const last = entry.createPatch((draft) => { draft.count += 5; })!;
+    first.commit();
+    expect(entry.peek().payload).toMatchObject({ data: { count: 25 }, patchState: { originalData: { count: 2 } } });
+    last.commit();
+    const waiting = entry.peek();
+    expect(waiting.payload).toMatchObject({
+      patchState: { originalData: { count: 2 }, patches: [{ status: "pending" }, { status: "committed" }] },
+    });
+    last.abort();
+    expect(entry.peek()).toBe(waiting);
+    middle.abort();
+    const settled = entry.peek();
+    expect(settled.payload).toMatchObject({ status: "success", data: { count: 7 }, patchState: null });
+    middle.commit();
+    expect(entry.peek()).toBe(settled);
+    expect(original.payload).toMatchObject({ data: { count: 1 }, patchState: null });
   });
 
   it.each(["promise", "stream"])("keeps a patch made synchronously inside a %s producer", async (kind) => {
@@ -921,7 +1169,7 @@ describe("Optimistic patches", () => {
     entry.holdManually();
     entry.invalidate();
     expect(entry.peek().payload.data).toEqual({ count: 2 });
-    expect(entry.peek().inFlight?.isStreamReceived).toBe(kind === "stream");
+    expect(entry.peek().inFlight?.isStream).toBe(kind === "stream");
     source.next({ count: 5 });
     source.complete();
     await flushMicrotasks();
@@ -944,7 +1192,7 @@ describe("Optimistic patches", () => {
   });
 
   type Items = { n: number }[];
-  const initialState = { ...snapshot, data: [{ n: 1 }] };
+  const initialState = { ...snapshot, data: [{ n: 1 }], updatedAt: 0 };
   const editFirst = (items: Items) => { items[0].n = 99; };
 
   function breakDependentPatch(entry: QueryCacheEntry<number, Items>) {
@@ -963,7 +1211,8 @@ describe("Optimistic patches", () => {
     await flushMicrotasks();
     expect(requests).toHaveLength(held ? 2 : 1);
     expect(entry.peek().payload).toMatchObject({
-      status: "invalidating", data: [{ n: 99 }], isStale: !held, patchState: { isConsistencyViolation: true },
+      status: "invalidating", data: [{ n: 99 }], updatedAt: 0, isStale: !held,
+      patchState: { isConsistencyViolation: true, patches: [] },
     });
 
     if (!held) entry.holdManually();

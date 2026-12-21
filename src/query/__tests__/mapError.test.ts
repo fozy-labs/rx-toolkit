@@ -289,8 +289,7 @@ describe("mapError — robustness", () => {
             retentionTime: false,
         });
 
-        resource.getEntry(1, true);
-        await flushMicrotasks();
+        await expect(resource.ensure(1)).rejects.toBe(raw);
 
         const state = resource.getState(1);
         expect(state.hasError).toBe(true);
