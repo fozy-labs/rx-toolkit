@@ -9,30 +9,27 @@ import { Retainer } from "./Retainer";
 import type { TWaitForOptions } from "@/query/types";
 import type { SignalLifecycleHook, TBeforeDevtoolsPushFn } from "@/signals/types";
 
-export class HeldComputed<T> extends ComputedNode<T> {
+// ==================== HeldComputed ====================
+
+export class HeldComputed<T, S> extends ComputedNode<S> {
   private _release: (() => void) | null = null;
 
   constructor(
     source: StateNode<T>,
     key: string,
     private readonly _hold: () => () => void,
+    select: (value: T) => S,
   ) {
-    super(() => source.get(), undefined, key);
+    super(() => select(source.get()), undefined, key);
   }
 
   override _onObserved(): void {
     if ((this._flags & DISPOSED) !== 0) return;
-    // Hold first: `onActive` may write the source (start a run). The links
-    // super makes then validate against the new version, so the first
-    // observer reads the state after it. A throwing hold rolls its count
-    // back (Retainer) and leaves the node unobserved (Producer._subscribe).
     this._release = this._hold();
     super._onObserved();
   }
 
   override _onUnobserved(): void {
-    // Unlink first: `onMelting` and the retention policy run on a node
-    // nobody observes any more.
     super._onUnobserved();
     const release = this._release;
     this._release = null;
@@ -44,57 +41,95 @@ export class HeldComputed<T> extends ComputedNode<T> {
   }
 }
 
+// ==================== Cell ====================
+
+export interface TCell<TState, SValue> {
+  readonly state: TState;
+  readonly value: SValue;
+}
+
+function createCellNode<TState, SValue>(
+  cell: TCell<TState, SValue>,
+  { devtoolsKey, beforeDevtoolsPush, hooks }: {
+    devtoolsKey: string;
+    beforeDevtoolsPush?: TBeforeDevtoolsPushFn<SValue>;
+    hooks: SignalLifecycleHook<SValue>[];
+  },
+): StateNode<TCell<TState, SValue>> {
+  return new StateNode(cell, {
+    key: devtoolsKey,
+    beforeDevtoolsPush: ({ value }, push, actionName) => {
+      if (beforeDevtoolsPush) beforeDevtoolsPush(value, push, actionName);
+      else push(value, actionName);
+    },
+    hooks: hooks.map((hook) => ({
+      onChange: ({ value }, actionName) => hook.onChange?.(value, actionName),
+      onDispose: () => hook.onDispose?.(),
+    })),
+  });
+}
+
 // ==================== CacheEntry ====================
 
-/**
- * Internal reactive container wrapping a Signal state, with a Retainer and Computed
- */
-export class CacheEntry<TState> {
-  readonly state$;
+export class CacheEntry<TState, SValue> {
+  readonly cell$;
   readonly value$;
   readonly obs;
 
-  private _isCompleted = false;
-  private _completed?: PromiseResolver<void>;
+  private readonly _select;
   private readonly _retainer;
   private readonly _held;
   private readonly _onComplete?: () => void;
-  private readonly _awaiter = new Awaiter<TState>();
+  private readonly _awaiter = new Awaiter<SValue>();
+
+  private _isCompleted = false;
+  private _completed?: PromiseResolver<void>;
 
   constructor(initialState: TState, options: {
-    hooks?: SignalLifecycleHook<TState>[];
+    hooks?: SignalLifecycleHook<SValue>[];
     onActive?: () => void;
     onMelting?: () => void;
     onComplete?: () => void;
-    retentionTime: number | false | ((state: TState) => number | false);
+    retentionTime: number | false | ((value: SValue) => number | false);
     devtoolsKey: string;
-    beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TState>;
+    beforeDevtoolsPush?: TBeforeDevtoolsPushFn<SValue>;
+    select: (state: TState, previous: SValue | null) => SValue;
   }) {
     this._onComplete = options.onComplete;
-    this.state$ = new StateNode<TState>(initialState, {
-      key: options.devtoolsKey,
-      beforeDevtoolsPush: options.beforeDevtoolsPush,
-      hooks: [this._awaiter.getHook(), ...(options.hooks ?? [])],
-    });
+    this._select = options.select;
+
+    this.cell$ = createCellNode<TState, SValue>(
+      { state: initialState, value: options.select(initialState, null) },
+      {
+        devtoolsKey: options.devtoolsKey,
+        beforeDevtoolsPush: options.beforeDevtoolsPush,
+        hooks: [this._awaiter.getHook(), ...(options.hooks ?? [])],
+      },
+    );
 
     this._retainer = new Retainer({
       retentionTime: () => untracked(() => {
         const { retentionTime } = options;
-        return typeof retentionTime === "function" ? retentionTime(this.peek()) : retentionTime;
+        return typeof retentionTime === "function" ? retentionTime(this.cell$.peek().value) : retentionTime;
       }),
       key: options.devtoolsKey,
       onActive: () => untracked(() => options.onActive?.()),
       onMelting: () => untracked(() => options.onMelting?.()),
       onExpire: () => this.complete(),
     });
-    this._held = new HeldComputed(this.state$, options.devtoolsKey, () => this._retainer.hold());
+    this._held = new HeldComputed(
+      this.cell$,
+      options.devtoolsKey,
+      () => this._retainer.hold(),
+      (cell) => cell.value,
+    );
     this.obs = this._held.obs;
 
-    const read = (): TState => this._held.get();
+    const read = (): SValue => this._held.get();
     this.value$ = Object.assign(read, {
       obs: this._held.obs,
       get: read,
-      peek: (): TState => this.state$.peek(),
+      peek: (): SValue => this.cell$.peek().value,
     });
   }
 
@@ -133,20 +168,17 @@ export class CacheEntry<TState> {
     this._retainer.holdTime(ms);
   }
 
-  peek(): TState {
-    return this.state$.peek();
-  }
-
-  waitFor(predicate: (state: TState) => boolean, options?: TWaitForOptions): Promise<TState> {
+  waitFor(predicate: (value: SValue) => boolean, options?: TWaitForOptions): Promise<SValue> {
     return this._awaiter.waitFor(this, predicate, options);
   }
 
   set(state: TState, actionName?: string): void {
     if (this.isCompleted) return;
-    this.state$.set(state, actionName);
+    const { state: previous, value } = this.cell$.peek();
+    if (Object.is(state, previous)) return;
+    this.cell$.set({ state, value: this._select(state, value) }, actionName);
   }
 
-  /** Explicit cleanup */
   complete(): void {
     if (this.isCompleted) return;
     this._retainer.dispose();
@@ -155,7 +187,7 @@ export class CacheEntry<TState> {
     try {
       if (this._onComplete) untracked(this._onComplete);
     } finally {
-      this.state$.dispose();
+      this.cell$.dispose();
       this._held.dispose();
     }
   }

@@ -1,6 +1,7 @@
+import { applyPatches } from "immer";
 import { describe, expect, it } from "vitest";
 
-import { applyForwardPatches, createPatches, rebasePatches, replayPatchEntries } from "@/query/core/patcher/Patcher";
+import { createPatches, rebasePatches, replayPatchEntries } from "@/query/core/patcher/Patcher";
 
 describe("createPatches", () => {
     it("produces next state and forward/inverse patches", () => {
@@ -46,47 +47,6 @@ describe("createPatches", () => {
     });
 });
 
-describe("applyForwardPatches", () => {
-    it("applies patches produced by createPatches", () => {
-        const base = { a: 1, b: 2 };
-        const [, forward] = createPatches(base, (draft) => {
-            draft.a = 10;
-        });
-
-        const result = applyForwardPatches(base, forward);
-        expect(result).toEqual({ a: 10, b: 2 });
-    });
-
-    it("returns unchanged object when patches array is empty", () => {
-        const base = { x: 42 };
-        const result = applyForwardPatches(base, []);
-        expect(result).toEqual({ x: 42 });
-    });
-
-    it("applies multiple patches in sequence", () => {
-        const base = { items: [1, 2, 3] };
-        const [, patches1] = createPatches(base, (draft) => {
-            draft.items.push(4);
-        });
-        const mid = applyForwardPatches(base, patches1);
-        const [, patches2] = createPatches(mid, (draft) => {
-            draft.items.push(5);
-        });
-        const result = applyForwardPatches(mid, patches2);
-
-        expect(result).toEqual({ items: [1, 2, 3, 4, 5] });
-    });
-
-    it("works with null and primitive values inside objects", () => {
-        const base = { val: null as string | null };
-        const [, forward] = createPatches(base, (draft) => {
-            draft.val = "hello";
-        });
-        const result = applyForwardPatches(base, forward);
-        expect(result).toEqual({ val: "hello" });
-    });
-});
-
 describe("rebasePatches", () => {
     it("re-derives patches by replaying forward patches on a new base", () => {
         const original = { count: 0 };
@@ -121,7 +81,7 @@ describe("rebasePatches", () => {
         const [rebased, , inversePatches] = rebasePatches(base, originalForward);
         expect(rebased.score).toBe(50);
 
-        const undone = applyForwardPatches(rebased, inversePatches);
+        const undone = applyPatches(rebased, inversePatches);
         expect(undone).toEqual(base);
     });
 });
@@ -134,7 +94,7 @@ describe("rebasePatches", () => {
  * hand, e.g. a restored snapshot) falls back to its recorded forward patches.
  */
 describe("replayPatchEntries", () => {
-    it("re-runs the recipe on the new base and refreshes the recorded patches", () => {
+    it("re-runs the recipe on the new base and returns a refreshed copy of the entry", () => {
         const base = { items: [1, 2, 3] };
         const [patched, forward, inverse] = createPatches(base, (draft: typeof base) => {
             draft.items.splice(0, 1);
@@ -142,6 +102,7 @@ describe("replayPatchEntries", () => {
         expect(patched.items).toEqual([2, 3]);
 
         const entry = {
+            id: Symbol("patch"),
             forward,
             inverse,
             status: "pending" as const,
@@ -153,17 +114,22 @@ describe("replayPatchEntries", () => {
         // The recorded `remove [0]` would drop item 1 again; the recipe re-run
         // removes the head of the *new* base.
         const result = replayPatchEntries({ items: [10, 20] }, [entry]);
-        expect(result).toEqual({
+        expect(result).toMatchObject({
             ok: true,
             data: { items: [20] },
-            patchState: expect.objectContaining({ patches: [entry] }),
+            patchState: { patches: [{ id: entry.id, status: "pending", recipe: entry.recipe }] },
         });
-        expect(entry.forward).not.toBe(forward);
-        expect(entry.inverse).not.toBe(inverse);
+
+        // The refreshed inverse undoes the patch on the new base, the given entry keeps its own.
+        const [replayed] = (result.ok && result.patchState?.patches) || [];
+        expect(applyPatches({ items: [20] }, replayed.inverse)).toEqual({ items: [10, 20] });
+        expect(entry.forward).toBe(forward);
+        expect(entry.inverse).toBe(inverse);
     });
 
     it("a throwing recipe reports a consistency violation", () => {
         const entry = {
+            id: Symbol("patch"),
             forward: [],
             inverse: [],
             status: "pending" as const,
@@ -181,13 +147,17 @@ describe("replayPatchEntries", () => {
         });
         expect(patched.count).toBe(5);
 
-        const entry = { forward, inverse, status: "pending" as const };
+        const entry = { id: Symbol("patch"), forward, inverse, status: "pending" as const };
         const result = replayPatchEntries({ count: 10 }, [entry]);
 
         expect(result).toEqual({
             ok: true,
             data: { count: 5 },
-            patchState: expect.objectContaining({ patches: [entry] }),
+            patchState: {
+                originalData: { count: 10 },
+                patches: [{ ...entry, inverse: [{ op: "replace", path: ["count"], value: 10 }] }],
+                isConsistencyViolation: false,
+            },
         });
     });
 });

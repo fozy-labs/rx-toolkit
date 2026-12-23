@@ -1,16 +1,16 @@
-import { assertUnreachable } from "@/common/utils";
+import { assertUnreachable, PromiseResolver, shallowEqual } from "@/common/utils";
 import { Batcher } from "@/signals";
+import { untracked } from "@/signals/base/untracked";
 
+import { abortReason } from "../../lib/abortReason";
 import { EmptyStreamError, PreMappedError } from "../errors";
 import { Machine } from "../machine/Machine";
-import { pendingEntryPayload } from "../machine/machine-helpers";
 
 import { CacheEntry } from "./CacheEntry";
 import { QueryActions } from "./queryActions";
-import { QueryRun } from "./QueryRun";
 
-import type { TStartableState } from "../machine/Machine";
-import type { TQueryEvent } from "./QueryRun";
+import type { TFlight, TRunningRecord } from "../machine/Machine";
+import type { IQueryCacheEntryOptions, TPendingRecord, TQueryRecord } from "./types";
 import type {
   IPatchHandle,
   IQueryCacheEntry,
@@ -19,35 +19,22 @@ import type {
   TKeyed,
   TQueryEntryState,
   TQueryFnResult,
-  TQueryStartedContext,
 } from "@/query/types";
-import type { SignalLifecycleHook, TBeforeDevtoolsPushFn } from "@/signals/types";
+import type { Observable, Subscription } from "rxjs";
 
-export interface IQueryCacheEntryOptions<TArgs, TData> {
-  keyedArgs: TKeyed<TArgs>;
-  hooks?: SignalLifecycleHook<TQueryEntryState<TArgs, TData>>[];
-  onActive?: () => void;
-  onMelting?: () => void;
-  /** Synchronously detach the entry from its owner before notifying subscribers. */
-  onComplete?: () => void;
-  retentionTime: number | false | ((state: TQueryEntryState<TArgs, TData>) => number | false);
-  devtoolsKeyPrefix?: string;
-  beforeDevtoolsPush?: TBeforeDevtoolsPushFn<TQueryEntryState<TArgs, TData>>;
-  queryFn: (keyedArgs: TKeyed<TArgs>, signal: AbortSignal) => TQueryFnResult<TData>;
-  onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
-  mapError?: (error: unknown) => unknown;
-  /** Seed the entry without a request. A stale entry loads on its first hold. */
-  initialState?:
-    | { status: "pending"; args: TArgs; isStale: true }
-    | { status: "success"; args: TArgs; isStale: boolean; data: TData; updatedAt?: number };
-  invalidateInFlight?: TInFlightPolicy;
-  /** Return false to skip invalidation. */
-  beforeInvalidate?: () => boolean | void;
-  onStreamPatch?: () => void;
-}
+type TQueryEvent<TData>
+  = | { type: "next"; data: TData }
+    | { type: "error"; error: unknown }
+    /** `data` is the last value of the stream. */
+    | { type: "complete"; data: TData };
+
+type TSettleRun<TData> = (event: TQueryEvent<TData>, isOpen: boolean) => void;
 
 export class QueryCacheEntry<TArgs, TData>
-  extends CacheEntry<TQueryEntryState<TArgs, TData>>
+  extends CacheEntry<
+    TQueryRecord<TData>,
+    TQueryEntryState<TArgs, TData>
+  >
   implements IQueryCacheEntry<TArgs, TData> {
   readonly keyedArgs: TKeyed<TArgs>;
 
@@ -59,24 +46,17 @@ export class QueryCacheEntry<TArgs, TData>
   private readonly _invalidateInFlight: TInFlightPolicy;
 
   constructor(options: IQueryCacheEntryOptions<TArgs, TData>) {
-    const initial = options.initialState;
-    const initialState: TQueryEntryState<TArgs, TData> = initial?.status === "success"
-      ? {
-        payload: { ...initial, updatedAt: initial.updatedAt ?? Date.now(), error: null, patchState: null },
-        inFlight: null,
-      } : {
-        payload: {
-          ...pendingEntryPayload(initial ? initial.args : options.keyedArgs.value),
-          isStale: initial?.isStale ?? false,
-        },
-        inFlight: null,
-      };
+    const { keyedArgs } = options;
 
     const devtoolsKey = options.devtoolsKeyPrefix
-      ? `${options.devtoolsKeyPrefix}:${options.keyedArgs.key}`
-      : options.keyedArgs.key;
+      ? `${options.devtoolsKeyPrefix}:${keyedArgs.key}`
+      : keyedArgs.key;
 
-    super(initialState, {
+    super(Machine.create(options.initialState), {
+      select: (record, previous) => {
+        const next = QueryCacheEntry._toEntryState<TArgs, TData>(keyedArgs.value, record);
+        return previous && shallowEqual(previous, next) ? previous : next;
+      },
       hooks: options.hooks,
       retentionTime: options.retentionTime,
       devtoolsKey,
@@ -89,7 +69,7 @@ export class QueryCacheEntry<TArgs, TData>
       onComplete: options.onComplete,
     });
 
-    this.keyedArgs = options.keyedArgs;
+    this.keyedArgs = keyedArgs;
     this._queryFn = options.queryFn;
     this._onQueryStarted = options.onQueryStarted;
     this._mapError = options.mapError;
@@ -98,12 +78,11 @@ export class QueryCacheEntry<TArgs, TData>
     this._beforeInvalidate = options.beforeInvalidate;
   }
 
-  /** Start a cold entry after its owner has registered it and attached any waiters. */
   start(): void {
     if (this.isCompleted) return;
-    const state = this.peek();
-    if (!Machine.canStart(state) || state.payload.status !== "pending" || state.inFlight || state.payload.isStale) return;
-    this._runQuery(state);
+    const record = this._peek();
+    if (!Machine.isIdle(record)) return;
+    this._runQuery((flight) => Machine.start(record, flight));
   }
 
   invalidate(opts?: TInvalidateOptions, actionName?: string): void {
@@ -113,22 +92,16 @@ export class QueryCacheEntry<TArgs, TData>
 
     const policy = opts?.inFlight ?? this._invalidateInFlight;
 
-    const previous = this.peek();
-    let state = previous;
+    const record = this._peek();
 
-    if (Machine.isRunning(state)) {
+    if (Machine.isRunning(record)) {
       switch (policy) {
-        case "trail": {
-          if (state.payload.isStale) return;
-          super.set(Machine.markStale(state), actionName ?? QueryActions.markRunningStale);
+        case "trail":
+          if (!record.isStale) this.set(Machine.markStale(record), actionName ?? QueryActions.markRunningStale);
           return;
-        }
         case "join":
           return;
         case "cancel":
-          if (state.inFlight instanceof QueryRun) state.inFlight.abort();
-          if (this.peek().inFlight !== state.inFlight) return;
-          state = Machine.abort(state);
           break;
         default:
           assertUnreachable(policy);
@@ -136,97 +109,112 @@ export class QueryCacheEntry<TArgs, TData>
     }
 
     if (this.isActive) {
-      const next = Machine.canStart(state)
-        ? Machine.unmarkStale(state)
-        : Machine.invalidate(state);
-
-      this._runQuery(next, actionName ?? QueryActions.invalidating);
+      this._runQuery((flight) => Machine.invalidate(record, flight), actionName ?? QueryActions.invalidating);
       return;
     }
 
-    if (state.payload.isStale) {
-      if (state !== previous) super.set(state, actionName ?? QueryActions.abortInactive);
+    if (Machine.isRunning(record)) {
+      this._replaceRun(Machine.cancel(record), actionName ?? QueryActions.abortInactive);
       return;
     }
 
-    super.set(Machine.markStale(state), actionName ?? QueryActions.markInactiveStale);
+    if (!record.isStale) this.set(Machine.markStale(record), actionName ?? QueryActions.markInactiveStale);
   }
 
-  /**
-   * Re-execute the query after a failure
-   */
   retry(actionName?: string): boolean {
     if (this.isCompleted) return false;
-    const state = this.peek();
+    const record = this._peek();
 
-    if (!Machine.canRetry(state)) {
-      console.warn(`[rxt] Retry called in invalid state: ${state.payload.status}`);
+    if (!Machine.canRetry(record)) {
+      console.warn(`[rxt] Retry called in invalid state: ${this.peek().status}`);
       return false;
     }
 
-    this._runQuery(Machine.retry(state), actionName ?? QueryActions.retry);
+    this._runQuery((flight) => Machine.retry(record, flight), actionName ?? QueryActions.retry);
     return true;
   }
 
-  /** Create an optimistic patch. Returns null if state has no data. */
   createPatch(patchFn: (data: TData) => void, actionName?: string): IPatchHandle | null {
-    const state = this.peek();
+    const record = this._peek();
 
-    if (!Machine.hasData(state)) {
-      console.warn(`[rxt] createPatch() called in invalid state: ${state.payload.status}`);
+    if (!Machine.hasData(record)) {
+      console.warn(`[rxt] createPatch() called in invalid state: ${this.peek().status}`);
       return null;
     }
 
-    const onSettle = () => {
-      const current = this.peek();
-      if (Machine.hasData(current) && current.payload.patchState) {
-        const finished = Machine.finishPatch(current);
-        super.set(finished.state, QueryActions.patchSettled);
-        // A patch may predate the current stream. Let its next emission restore the base.
-        if (finished.violated && !finished.state.inFlight?.isStream) this.invalidate();
-      }
+    const { record: next, id } = Machine.createPatch(record, patchFn);
+    this.set(next, actionName ?? QueryActions.patch);
+
+    if (next.isStream) this._onStreamPatch?.();
+
+    return {
+      commit: () => this._settlePatch(id, "committed"),
+      abort: () => this._settlePatch(id, "aborted"),
     };
-
-    const { state: next, handle } = Machine.createPatch(state, patchFn, onSettle);
-    super.set(next, actionName ?? QueryActions.patch);
-
-    if (next.inFlight?.isStream) this._onStreamPatch?.();
-
-    return handle;
   }
 
-  override set(state: TQueryEntryState<TArgs, TData>, actionName?: string): void {
-    // A direct write can displace a run whose producer never responds.
-    // Machine transitions use super.set and handle their own cancellation.
-    if (this.isCompleted || state === this.peek()) return;
-    const previous = this.peek().inFlight;
-    if (state.inFlight) {
-      if (!(previous instanceof QueryRun) || state.inFlight !== previous.view) {
-        throw new TypeError("A write can only keep the current run or clear it.");
-      }
-      super.set({ ...state, inFlight: previous }, actionName, state);
-      return;
-    }
-    Batcher.run(() => {
-      super.set(state, actionName);
-      if (previous instanceof QueryRun) previous.abort();
-    });
+  peek() {
+    return this.cell$.peek().value;
+  }
+
+  private _peek() {
+    return this.cell$.peek().state;
   }
 
   override complete(): void {
-    const run = this.peek().inFlight;
-    if (run instanceof QueryRun) run.abort();
-    super.complete();
+    const { abortController } = this._peek();
+    try {
+      super.complete();
+    } finally {
+      abortController?.abort();
+    }
   }
 
   // ==================== Private ====================
 
-  private _onActive(): void {
-    const { payload, inFlight } = this.peek();
-    if (payload.isStale && !inFlight) this.invalidate();
+  /** Project the internal record onto the public entry state; the query run stays private. */
+  private static _toEntryState<TArgs, TData>(
+    args: TArgs,
+    record: TQueryRecord<TData>,
+  ): TQueryEntryState<TArgs, TData> {
+    const { isStale } = record;
+
+    if (!record.hasData) {
+      const { data, error, updatedAt } = record;
+      // An idle record is pending outside: its owner starts it at once.
+      return { status: Machine.canRetry(record) ? "error" : "pending", args, data, error, updatedAt, isStale };
+    }
+
+    const { data, updatedAt, patchState } = record;
+    const base = { args, data, updatedAt, patchState, isStale };
+
+    if (record.isPending) return { ...base, status: "invalidating", error: record.error };
+    if (record.hasError) return { ...base, status: "invalidate-error", error: record.error };
+    return { ...base, status: "success", error: null };
   }
 
-  /** A projection may forward a failure already mapped by its upstream entry. */
+  private _settlePatch(id: symbol, status: "committed" | "aborted"): void {
+    const settled = Machine.settlePatch(this._peek(), id, status);
+    if (!settled) return;
+    this.set(settled.record, QueryActions.patchSettled);
+    // A patch may predate the current stream. Let its next emission restore the base.
+    if (settled.violated && !settled.record.isStream) this.invalidate();
+  }
+
+  /** The old run is aborted once the record no longer refers to it, before subscribers are notified. */
+  private _replaceRun(next: TQueryRecord<TData>, actionName?: string): void {
+    const { abortController } = this._peek();
+    Batcher.run(() => {
+      this.set(next, actionName);
+      abortController?.abort();
+    });
+  }
+
+  private _onActive(): void {
+    const { isStale, inFlight } = this._peek();
+    if (isStale && !inFlight) this.invalidate();
+  }
+
   private _normalizeQueryError(error: unknown): unknown {
     if (error instanceof PreMappedError) return error.error;
     const mapError = this._mapError;
@@ -243,89 +231,185 @@ export class QueryCacheEntry<TArgs, TData>
     }
   }
 
-  private _runQuery(state: TStartableState<TArgs, TData>, actionName?: string): void {
-    const run = new QueryRun(this, this._queryFn, this._onQueryStarted, this._receive);
-    const next = Machine.start(state, run);
-    super.set(next, actionName);
-    run.start();
+  private _recordOf(abortController: AbortController): TRunningRecord<TData> | null {
+    const record = this._peek();
+    return !this.isCompleted && Machine.isRunning(record) && record.abortController === abortController ? record : null;
   }
 
-  private readonly _receive = (run: QueryRun<TArgs, TData>, event: TQueryEvent<TData>): void => {
-    if (run.signal.aborted) return;
-    // The producer or onQueryStarted may have patched, cancelled or replaced the run.
-    const state = this.peek();
-    if (!Machine.isRunning(state) || state.inFlight !== run) {
-      run.abort();
+  private _runQuery(enter: (flight: TFlight<TData>) => TPendingRecord<TData>, actionName?: string): void {
+    const abortController = new AbortController();
+    const { signal } = abortController;
+    const first = new PromiseResolver<TData>();
+    const all = new PromiseResolver<TData>();
+    // Nobody has to wait for either promise.
+    void first.promise.catch(() => {});
+    void all.promise.catch(() => {});
+
+    // Settling a promise again is a no-op.
+    const settle: TSettleRun<TData> = (event, isOpen) => {
+      if (event.type === "error") {
+        first.reject(event.error);
+        all.reject(event.error);
+        return;
+      }
+      first.resolve(event.data);
+      if (!isOpen) all.resolve(event.data);
+    };
+    signal.addEventListener("abort", () => settle({ type: "error", error: abortReason(signal) }, false), { once: true });
+
+    try {
+      this._replaceRun(enter({ inFlight: first.promise, abortController, isStream: false }), actionName);
+    } finally {
+      // A throwing subscriber must not leave a published run without its producer; one can also cancel it.
+      if (this._recordOf(abortController)) {
+        this._callQueryFn(abortController, settle, () => this._fireOnQueryStarted(first.promise, all.promise));
+      }
+    }
+  }
+
+  private _callQueryFn(abortController: AbortController, settle: TSettleRun<TData>, onStarted: () => void): void {
+    let result: TQueryFnResult<TData>;
+    try {
+      result = untracked(() => this._queryFn(this.keyedArgs, abortController.signal));
+    } catch (error) {
+      result = Promise.reject(error);
+    }
+
+    if ("subscribe" in result) {
+      this._openStream(abortController, settle);
+      onStarted();
+      if (this._recordOf(abortController)) this._subscribe(result, abortController, settle);
       return;
     }
 
-    const { isStream } = run;
-    let committed = false;
-    const commit = (next: TQueryEntryState<TArgs, TData>, action: string, violated = false) => {
-      // Error mapping and patch replay may have replaced this run.
-      if (run.signal.aborted || this.peek().inFlight !== run) {
-        run.abort();
+    onStarted();
+    void result.then(
+      (data) => this._receive(abortController, settle, { type: "next", data }),
+      (error: unknown) => this._receive(abortController, settle, { type: "error", error }),
+    );
+  }
+
+  private _openStream(abortController: AbortController, settle: TSettleRun<TData>): void {
+    const record = this._recordOf(abortController);
+    if (!record) return;
+    try {
+      this.set(Machine.openStream(record), QueryActions.streamOpen);
+    } catch (error) {
+      this._discardRun(abortController, settle, error);
+      throw error;
+    }
+  }
+
+  private _subscribe(stream: Observable<TData>, abortController: AbortController, settle: TSettleRun<TData>): void {
+    const { signal } = abortController;
+    let last: { data: TData } | null = null;
+
+    const subscribe = () => stream.subscribe({
+      next: (data) => {
+        last = { data };
+        this._receive(abortController, settle, { type: "next", data });
+      },
+      error: (error: unknown) => this._receive(abortController, settle, { type: "error", error }),
+      complete: () => this._receive(
+        abortController,
+        settle,
+        last ? { type: "complete", data: last.data } : { type: "error", error: new EmptyStreamError() },
+      ),
+    });
+
+    let subscription: Subscription;
+    try {
+      subscription = untracked(subscribe);
+    } catch (error) {
+      this._receive(abortController, settle, { type: "error", error });
+      return;
+    }
+
+    const onAbort = () => subscription.unsubscribe();
+    signal.addEventListener("abort", onAbort, { once: true });
+    subscription.add(() => {
+      signal.removeEventListener("abort", onAbort);
+      settle({ type: "error", error: new DOMException("[rxt] The query run was torn down.", "AbortError") }, false);
+    });
+    // Synchronous emissions can cancel the run before there is a subscription to close.
+    if (signal.aborted) onAbort();
+  }
+
+  private _fireOnQueryStarted(firstReceived: Promise<TData>, allReceived: Promise<TData>): void {
+    const onQueryStarted = this._onQueryStarted;
+    if (!onQueryStarted) return;
+
+    const $queryFulfilled = firstReceived.then((data) => ({ data }));
+    void $queryFulfilled.catch(() => {});
+    const context = { entry: this, $queryFulfilled, $queryStream: { firstReceived, allReceived } };
+    try {
+      const result = untracked(() => onQueryStarted(this.keyedArgs.value, context));
+      void Promise.resolve(result).catch(() => {});
+    } catch {
+      // Lifecycle errors do not affect the query.
+    }
+  }
+
+  private _receive(abortController: AbortController, settle: TSettleRun<TData>, event: TQueryEvent<TData>): void {
+    const record = this._recordOf(abortController);
+    if (!record) {
+      abortController.abort();
+      return;
+    }
+
+    let isCommitted = false;
+    const commit = (next: TQueryRecord<TData>, actionName: string, violated = false) => {
+      // Error mapping and patch replay run user code: it may have replaced the run.
+      if (!this._recordOf(abortController)) {
+        abortController.abort();
         return;
       }
       Batcher.run(() => {
-        super.set(next, action);
-        committed = true;
+        this.set(next, actionName);
+        isCommitted = true;
         // Settle after the write, before a trailing run or the flush can throw.
-        run.committed(event);
+        settle(event, next.inFlight !== null);
         // A live stream carries a trailing refresh until it closes.
-        if (next.inFlight ? violated : next.payload.isStale) this.invalidate();
+        if (next.inFlight ? violated : next.isStale) this.invalidate();
       });
     };
 
     try {
       switch (event.type) {
         case "next": {
-          const next = Machine.receive<TArgs, TData>(state, event.data);
-
-          const action = isStream
-            ? QueryActions.streamEmit
-            : state.payload.status === "pending"
-              ? QueryActions.loaded
-              : QueryActions.invalidated;
-
-          commit(next.state, action, next.violated);
+          const received = Machine.receive(record, event.data);
+          const settledAction = record.hasData ? QueryActions.invalidated : QueryActions.loaded;
+          commit(received.record, record.isStream ? QueryActions.streamEmit : settledAction, received.violated);
           return;
         }
         case "error": {
-          const action = !isStream
-            ? QueryActions.error
-            : event.error instanceof EmptyStreamError
-              ? QueryActions.streamEmpty
-              : QueryActions.streamError;
-
+          const streamAction = event.error instanceof EmptyStreamError
+            ? QueryActions.streamEmpty
+            : QueryActions.streamError;
           const error = this._normalizeQueryError(event.error);
-          commit(Machine.fail<TArgs, TData>(state, error), action);
+          // Error mapping runs user code: it may have changed the record, for example by rolling a patch back.
+          const next = Machine.fail(this._recordOf(abortController) ?? record, error);
+          commit(next, record.isStream ? streamAction : QueryActions.error);
           return;
         }
         case "complete":
-          commit(Machine.closeStream(state), QueryActions.streamComplete);
+          commit(Machine.closeStream(record), QueryActions.streamComplete);
       }
     } catch (error) {
-      if (!committed) {
-        run.reject(event.type === "error" ? event.error : error);
-        this._discardRun(run);
-      }
+      if (!isCommitted) this._discardRun(abortController, settle, event.type === "error" ? event.error : error);
       console.error("[rxt] Error while settling a query.", error);
     }
-  };
+  }
 
-  /** A failed write is not a producer result. Leave the entry available for a fresh load. */
-  private _discardRun(run: QueryRun<TArgs, TData>): void {
-    const current = this.peek();
-    if (!Machine.isRunning(current) || current.inFlight !== run) return;
-    run.abort();
-    const cancelled = Machine.abort(current);
-    // An abort listener may have started a replacement synchronously.
-    if (this.peek().inFlight !== run) return;
+  private _discardRun(abortController: AbortController, settle: TSettleRun<TData>, reason: unknown): void {
+    settle({ type: "error", error: reason }, false);
+    const record = this._recordOf(abortController);
+    if (!record) return;
     try {
-      super.set(Machine.markStale(cancelled), QueryActions.discardFailedWrite);
+      this._replaceRun(Machine.cancel(record), QueryActions.discardFailedWrite);
     } catch (cleanupError) {
       // The same hook may reject the cleanup write too.
+      abortController.abort();
       console.error("[QueryCacheEntry] Failed to clear a discarded query.", cleanupError);
     }
   }

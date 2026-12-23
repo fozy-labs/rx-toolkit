@@ -1,6 +1,7 @@
+import { applyPatches } from "immer";
 import { describe, expect, it } from "vitest";
 
-import { applyForwardPatches, createPatches } from "./Patcher";
+import { createPatches } from "./Patcher";
 
 describe("Patcher", () => {
     it("drafts Map and Set in query data without the app enabling Immer's MapSet plugin", () => {
@@ -18,11 +19,11 @@ describe("Patcher", () => {
         expect([...next.tags]).toEqual(["x", "y"]);
         expect([...base.byId]).toEqual([["a", 1]]);
 
-        const undone = applyForwardPatches(next, inverse);
+        const undone = applyPatches(next, inverse);
         expect([...undone.byId]).toEqual([["a", 1]]);
         expect([...undone.tags]).toEqual(["x"]);
 
-        const redone = applyForwardPatches(base, forward);
+        const redone = applyPatches(base, forward);
         expect([...redone.byId]).toEqual([...next.byId]);
     });
 });

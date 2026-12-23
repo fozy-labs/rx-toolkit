@@ -6,7 +6,6 @@ import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/
 import { createApi } from "@/query/api/createApi";
 import type { QueryCacheEntry } from "@/query/core/cache/QueryCacheEntry";
 import { CacheEntryRemovedError } from "@/query/core/errors";
-import { pendingEntryPayload } from "@/query/core/machine/machine-helpers";
 import Resource from "@/query/core/resource/Resource";
 import { ResourceSwr } from "@/query/core/resource/ResourceSwr";
 import { stableStringify } from "@/query/lib/stableStringify";
@@ -3502,32 +3501,6 @@ describe("Resource — multi-key invalidation isolation", () => {
         // key=1 was invalidated
         expect(entry1.state$.peek().status).toBe("success");
         expect(entry1.state$.peek().data).not.toBe("data-1-call1");
-    });
-});
-
-describe("CacheEntry — set after complete() is ignored", () => {
-    it("set() after complete() does not change state", async () => {
-        const resource = createResource<number, string>({
-            queryFn: async () => "data",
-        });
-
-        resource.getEntry(1, true);
-        await flushMicrotasks();
-
-        const entry = resource.getEntry(1)!;
-        expect(entry.state$.peek().status).toBe("success");
-
-        // Capture the state value via peek() before complete
-        const dataBefore = entry.state$.peek().data;
-
-        entry.complete();
-
-        // Attempt to set after complete — CacheEntry._isCompleted guards this
-        entry.set(pendingEntryPayload<number>(1));
-
-        // peek() on the underlying state should still return the last value
-        expect(entry.peek().status).toBe("success");
-        expect(entry.peek().data).toBe(dataBefore);
     });
 });
 

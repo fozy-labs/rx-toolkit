@@ -1,4 +1,4 @@
-import { Observable, Subject } from "rxjs";
+import { Observable, of, Subject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
@@ -10,8 +10,8 @@ import { Signal } from "@/signals";
 import { Predicate } from "./Predicates";
 import { QueryCacheEntry } from "./QueryCacheEntry";
 
-import type { IQueryCacheEntryOptions } from "./QueryCacheEntry";
-import type { TInFlightPolicy, TQueryStartedContext } from "@/query/types";
+import type { IQueryCacheEntryOptions } from "./types";
+import type { IPatchHandle, TInFlightPolicy, TQueryEntryState, TQueryStartedContext } from "@/query/types";
 
 type Options<T> = Omit<IQueryCacheEntryOptions<number, T>, "queryFn" | "keyedArgs">;
 type Run = TQueryStartedContext<number, number>;
@@ -45,6 +45,11 @@ function streams<T = number>(options: Partial<Options<T>> = {}) {
   return { entry, sources };
 }
 
+// The run is not part of the public state.
+function runOf<T>(entry: QueryCacheEntry<number, T>) {
+  return entry.cell$.peek().state;
+}
+
 // Once the test has delivered the result, only promise reactions should remain.
 function byNextTurn<T>(promise: Promise<T>) {
   const deadline = Promise.withResolvers<never>();
@@ -57,31 +62,27 @@ afterEach(() => {
 });
 
 describe("QueryCacheEntry activation", () => {
-  it("shares the public request state across reads, hooks, waits and synchronous stream delivery", async () => {
+  it("publishes one state object to reads, hooks, waits and subscribers, and only when it changes", async () => {
     const writes = vi.fn();
     const seen = vi.fn();
-    let signal!: AbortSignal;
     const entry = new QueryCacheEntry<number, number>({
       keyedArgs: toKeyed(1), retentionTime: false,
       hooks: [{ onChange: writes }],
-      queryFn: (_, current) => {
-        signal = current;
-        return new Observable((subscriber) => subscriber.next(1));
-      },
+      queryFn: () => new Observable((subscriber) => subscriber.next(1)),
     });
-    const waiting = entry.waitFor((state) => !!state.inFlight);
+    const waiting = entry.waitFor(Predicate.isSuccess);
+    const cold = entry.peek();
     const sub = entry.value$.obs.subscribe(seen);
     entry.start();
-    const pending = await waiting;
-    expect(writes).toHaveBeenCalledTimes(2);
-    expect(writes.mock.calls[0][0]).toBe(pending);
-    expect(pending.inFlight).toStrictEqual({ signal, isStream: true });
-    expect(entry.peek().inFlight).toBe(pending.inFlight);
-    expect(entry.value$()).toBe(entry.peek());
-    expect(entry.value$.peek()).toBe(entry.peek());
-    expect(seen.mock.calls.at(-1)?.[0]).toBe(entry.peek());
-    expect(entry.state$.peek()).toBe(entry.peek());
-    expect(entry.peek().payload.data).toBe(1);
+    const loaded = await byNextTurn(waiting);
+    expect(loaded).toMatchObject({ status: "success", data: 1 });
+    expect(entry.peek()).toBe(loaded);
+    expect(entry.value$()).toBe(loaded);
+    expect(entry.value$.peek()).toBe(loaded);
+    expect(writes.mock.calls.at(-1)?.[0]).toBe(loaded);
+    // The run starting and turning out to be a stream is internal.
+    expect(seen.mock.calls).toEqual([[cold], [loaded]]);
+    expect(runOf(entry).isStream).toBe(true);
     sub.unsubscribe();
     entry.complete();
   });
@@ -91,16 +92,13 @@ describe("QueryCacheEntry activation", () => {
     const args = { id: 1 };
     const entry = new QueryCacheEntry({ keyedArgs: toKeyed(args), retentionTime: false, queryFn });
     const initial = entry.peek();
-    expect(initial.payload.args).toBe(args);
+    expect(initial.args).toBe(args);
     expect(queryFn).not.toHaveBeenCalled();
     entry.start();
     entry.start();
     expect(queryFn).toHaveBeenCalledOnce();
-    expect(entry.peek().payload.args).toBe(args);
-    expect(initial).toEqual({
-      payload: { status: "pending", args, data: null, error: null, updatedAt: null, isStale: false },
-      inFlight: null,
-    });
+    expect(entry.peek().args).toBe(args);
+    expect(initial).toEqual({ status: "pending", args, data: null, error: null, updatedAt: null, isStale: false });
 
     const removed = new QueryCacheEntry({ keyedArgs: toKeyed(2), retentionTime: false, queryFn });
     removed.complete();
@@ -110,12 +108,38 @@ describe("QueryCacheEntry activation", () => {
 
   it("does not start a request cancelled by a subscriber during publication", () => {
     const { entry, requests } = promises({ initialState: snapshot });
-    entry.obs.subscribe(({ payload }) => {
-      if (payload.status === "invalidating") entry.complete();
+    entry.obs.subscribe((state) => {
+      if (state.status === "invalidating") entry.complete();
     });
     entry.invalidate();
     expect(requests).toHaveLength(0);
     expect(entry.isCompleted).toBe(true);
+  });
+
+  it("fails the run when subscribing to its stream throws, and can retry it", async () => {
+    const closed = new Subject<number>();
+    closed.unsubscribe();
+    const sources = [closed, of(2)];
+    const runs: Run[] = [];
+    const entry = createEntry<number>(() => sources.shift()!, { onQueryStarted: (_, ctx) => { runs.push(ctx); } });
+    expect(entry.peek()).toMatchObject({ status: "error", error: { name: "ObjectUnsubscribedError" } });
+    expect(runOf(entry).inFlight).toBeNull();
+    await expect(byNextTurn(runs[0].$queryFulfilled)).rejects.toMatchObject({ name: "ObjectUnsubscribedError" });
+    entry.retry();
+    expect(entry.peek()).toMatchObject({ status: "success", data: 2 });
+  });
+
+  it("still runs a published request when a subscriber throws", async () => {
+    const failure = new Error("effect");
+    const { entry, requests } = promises({ initialState: snapshot });
+    const effect = Signal.effect(() => {
+      if (entry.value$().status === "invalidating") throw failure;
+    });
+    expect(() => entry.invalidate()).toThrow(failure);
+    requests[0].resolve(20);
+    await flushMicrotasks();
+    expect(entry.peek()).toMatchObject({ status: "success", data: 20 });
+    effect.unsubscribe();
   });
 
   it("restores even a zero timestamp and revalidates once on the first observation", async () => {
@@ -126,24 +150,21 @@ describe("QueryCacheEntry activation", () => {
       onActive,
       onMelting,
     });
-    expect(entry.peek()).toEqual({
-      payload: { ...snapshot, updatedAt: 0, isStale: true, patchState: null, error: null },
-      inFlight: null,
-    });
+    expect(entry.peek()).toEqual({ ...snapshot, updatedAt: 0, isStale: true, patchState: null, error: null });
     await expect(entry.waitFor(Predicate.isSuccess, { hold: true })).resolves.toBe(entry.peek());
     const fresh = entry.waitFor(Predicate.isRevalidated);
     expect(requests).toHaveLength(0);
 
     const statuses: string[] = [];
-    const subscription = entry.obs.subscribe(({ payload }) => statuses.push(payload.status));
+    const subscription = entry.obs.subscribe((state) => statuses.push(state.status));
     const release = entry.holdManually();
     expect(onActive).toHaveBeenCalledOnce();
     expect(statuses).toEqual(["invalidating"]);
-    expect(entry.peek().payload).toMatchObject({ data: 10, isStale: false });
+    expect(entry.peek()).toMatchObject({ data: 10, isStale: false });
     subscription.unsubscribe();
     expect(onMelting).not.toHaveBeenCalled();
     requests[0].resolve(20);
-    await expect(byNextTurn(fresh)).resolves.toMatchObject({ payload: { data: 20 } });
+    await expect(byNextTurn(fresh)).resolves.toMatchObject({ data: 20 });
     release();
     expect(onMelting).toHaveBeenCalledOnce();
     entry.nudge();
@@ -154,19 +175,19 @@ describe("QueryCacheEntry activation", () => {
     vi.spyOn(Date, "now").mockReturnValue(123);
     const { entry, requests } = promises({ initialState: snapshot });
     entry.holdManually();
-    expect(entry.peek().payload.updatedAt).toBe(123);
+    expect(entry.peek().updatedAt).toBe(123);
     expect(requests).toHaveLength(0);
   });
 
-  it("a held wait starts a deferred load using the snapshot arguments in state", async () => {
-    const { entry, requests } = promises({ initialState: { status: "pending", args: 2, isStale: true } });
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { args: 2, isStale: true } });
+  it("a held wait starts a deferred load", async () => {
+    const { entry, requests } = promises({ initialState: { status: "pending", args: 1, isStale: true } });
+    expect(entry.peek()).toMatchObject({ status: "pending", isStale: true });
     expect(requests).toHaveLength(0);
     const loaded = entry.waitFor(Predicate.isSuccess, { hold: true });
     expect(entry.isActive).toBe(true);
-    expect(entry.peek().payload).toMatchObject({ status: "pending", isStale: false });
+    expect(entry.peek()).toMatchObject({ status: "pending", isStale: false });
     requests[0].resolve(42);
-    await expect(byNextTurn(loaded)).resolves.toMatchObject({ payload: { data: 42, args: 2 } });
+    await expect(byNextTurn(loaded)).resolves.toMatchObject({ data: 42 });
     expect(entry.isMelting).toBe(true);
   });
 
@@ -185,7 +206,7 @@ describe("QueryCacheEntry activation", () => {
     }, { initialState: { ...snapshot, isStale: true } });
     const seen: string[] = [];
     const effect = Signal.effect(() => {
-      seen.push(entry.value$().payload.status);
+      seen.push(entry.value$().status);
     });
     token.set("second");
     expect(seen).toEqual(["invalidating"]);
@@ -194,19 +215,17 @@ describe("QueryCacheEntry activation", () => {
     expect(entry.isMelting).toBe(true);
   });
 
-  it("reports direct writes, invalidation and disposal even without subscribers", () => {
+  it("reports invalidation and disposal even without subscribers, and nothing after removal", () => {
     const onChange = vi.fn();
     const onDispose = vi.fn();
     const { entry } = promises({ initialState: snapshot, hooks: [{ onChange, onDispose }] });
-    const initial = entry.peek();
     entry.invalidate(undefined, "refresh");
     const marked = entry.peek();
-    entry.set(initial, "restore");
     entry.complete();
-    entry.set(marked);
-    expect(onChange.mock.calls).toEqual([[marked, "refresh"], [initial, "restore"]]);
+    entry.invalidate();
+    expect(onChange.mock.calls).toEqual([[marked, "refresh"]]);
     expect(onDispose).toHaveBeenCalledOnce();
-    expect(entry.peek()).toBe(initial);
+    expect(entry.peek()).toBe(marked);
   });
 
   it("completes once, detaching the owner before notifying subscribers", async () => {
@@ -233,17 +252,13 @@ describe("QueryCacheEntry.waitFor", () => {
     sources[0].error("offline");
     entry.retry();
     sources[1].next(null);
-    await expect(byNextTurn(loaded)).resolves.toMatchObject({ payload: { status: "success", data: null } });
+    await expect(byNextTurn(loaded)).resolves.toMatchObject({ status: "success", data: null });
 
     const release = entry.holdManually();
     entry.invalidate();
-    await expect(byNextTurn(entry.waitFor(Predicate.isDataState))).resolves.toMatchObject({
-      payload: { status: "invalidating", data: null },
-    });
+    await expect(byNextTurn(entry.waitFor(Predicate.isDataState))).resolves.toMatchObject({ status: "invalidating", data: null });
     sources[2].error("offline");
-    await expect(byNextTurn(entry.waitFor(Predicate.isDataState))).resolves.toMatchObject({
-      payload: { status: "invalidate-error", data: null, error: "offline" },
-    });
+    await expect(byNextTurn(entry.waitFor(Predicate.isDataState))).resolves.toMatchObject({ status: "invalidate-error", data: null, error: "offline" });
     release();
   });
 
@@ -282,7 +297,7 @@ describe("QueryCacheEntry.waitFor", () => {
     expect(entry.isActive).toBe(true);
     expect(requests[0].signal.aborted).toBe(false);
     requests[0].resolve(42);
-    await expect(byNextTurn(independent)).resolves.toMatchObject({ payload: { data: 42 } });
+    await expect(byNextTurn(independent)).resolves.toMatchObject({ data: 42 });
     expect(entry.isMelting).toBe(true);
   });
 
@@ -310,21 +325,21 @@ describe("QueryCacheEntry.waitFor", () => {
     expect(entry.isMelting).toBe(true);
     const retry = entry.waitFor(Predicate.isSuccess, { hold: true });
     requests[0].resolve(1);
-    await expect(byNextTurn(retry)).resolves.toMatchObject({ payload: { status: "success", data: 1 } });
+    await expect(byNextTurn(retry)).resolves.toMatchObject({ status: "success", data: 1 });
     expect(onActive).toHaveBeenCalledTimes(2);
   });
 
   it("a throwing predicate releases its hold without failing other waits", async () => {
     const { entry, requests } = promises();
     const failure = new Error("bad predicate");
-    const bad = entry.waitFor(({ payload }) => {
-      if (payload.status === "success") throw failure;
+    const bad = entry.waitFor((state) => {
+      if (state.status === "success") throw failure;
       return false;
     }, { hold: true });
     const good = entry.waitFor(Predicate.isSuccess);
     requests[0].resolve(1);
     await expect(byNextTurn(bad)).rejects.toBe(failure);
-    await expect(byNextTurn(good)).resolves.toMatchObject({ payload: { data: 1 } });
+    await expect(byNextTurn(good)).resolves.toMatchObject({ data: 1 });
     expect(entry.isMelting).toBe(true);
   });
 });
@@ -440,7 +455,7 @@ describe("QueryCacheEntry outcomes", () => {
     await expect(byNextTurn(milestones(run))).resolves.toEqual(Array(3).fill({
       status: "rejected", reason: signal.reason,
     }));
-    expect(entry.peek().payload.data).toBe(snapshot.data);
+    expect(entry.peek().data).toBe(snapshot.data);
   });
 
   it("maps a synchronous throw only for the cache and gives each retry its own outcome", async () => {
@@ -450,10 +465,11 @@ describe("QueryCacheEntry outcomes", () => {
     const entry = createEntry(query, { mapError: () => "mapped", onQueryStarted: started });
     expect(started).toHaveBeenCalledWith(1, expect.objectContaining({ entry }));
     await expect(byNextTurn(started.mock.calls[0][1].$queryFulfilled)).rejects.toBe(raw);
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "error", error: "mapped" } });
+    expect(entry.peek()).toMatchObject({ status: "error", error: "mapped" });
+    expect(runOf(entry).inFlight).toBeNull();
     entry.retry();
     await expect(byNextTurn(started.mock.calls[1][1].$queryFulfilled)).resolves.toEqual({ data: 42 });
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: 42, error: null });
+    expect(entry.peek()).toMatchObject({ status: "success", data: 42, error: null });
   });
 
   it("unwraps an upstream error without mapping it twice", async () => {
@@ -461,7 +477,7 @@ describe("QueryCacheEntry outcomes", () => {
     const mapError = vi.fn();
     const entry = createEntry(() => Promise.reject(new PreMappedError(mapped)), { mapError });
     await flushMicrotasks();
-    expect(entry.peek().payload.error).toBe(mapped);
+    expect(entry.peek().error).toBe(mapped);
     expect(mapError).not.toHaveBeenCalled();
   });
 
@@ -479,15 +495,16 @@ describe("QueryCacheEntry outcomes", () => {
 
     await expect(byNextTurn(runs[0].$queryFulfilled)).rejects.toBe(raw);
     const failed = await byNextTurn(settled);
-    expect(failed.payload.error).toBe(raw);
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "error", isStale: false } });
+    expect(failed.error).toBe(raw);
+    expect(entry.peek()).toMatchObject({ status: "error", isStale: false });
+    expect(runOf(entry).inFlight).toBeNull();
     expect(entry.isActive).toBe(false);
     expect(report).toHaveBeenCalledWith(expect.any(String), mapperFailure);
 
     expect(entry.retry()).toBe(true);
     requests[1].resolve(42);
     await expect(byNextTurn(runs[1].$queryFulfilled)).resolves.toEqual({ data: 42 });
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: 42, error: null });
+    expect(entry.peek()).toMatchObject({ status: "success", data: 42, error: null });
   });
 
   it.each(["sync", "async"])("isolates a failing %s lifecycle hook", async (kind) => {
@@ -499,7 +516,7 @@ describe("QueryCacheEntry outcomes", () => {
       },
     });
     await flushUnhandledRejections();
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: 1 });
+    expect(entry.peek()).toMatchObject({ status: "success", data: 1 });
   });
 
   it.each(["success", "error"])("settles all milestones on %s even if an effect throws", async (status) => {
@@ -512,14 +529,14 @@ describe("QueryCacheEntry outcomes", () => {
       onQueryStarted: (_, run) => milestones(run).then(settled),
     });
     const effect = Signal.effect(() => {
-      if (entry.value$().payload.status === status) throw reaction;
+      if (entry.value$().status === status) throw reaction;
     });
     const tracker = await trackUnhandledRejections();
     try {
       if (status === "success") requests[0].resolve(42);
       else requests[0].reject(raw);
       await flushUnhandledRejections();
-      expect(entry.peek().payload).toMatchObject(status === "success" ? { status, data: 42 } : { status, error: "mapped" });
+      expect(entry.peek()).toMatchObject(status === "success" ? { status, data: 42 } : { status, error: "mapped" });
       expect(settled).toHaveBeenCalledWith(status === "success" ? [
         { status: "fulfilled", value: { data: 42 } },
         { status: "fulfilled", value: 42 },
@@ -545,8 +562,8 @@ describe("QueryCacheEntry outcomes", () => {
       return stream;
     }, {
       hooks: [{
-        onChange: ({ payload }) => {
-          if (payload.status !== "pending") throw failure;
+        onChange: (state) => {
+          if (state.status !== "pending") throw failure;
         },
       }],
       onQueryStarted: (_, ctx) => { run = ctx; },
@@ -555,7 +572,8 @@ describe("QueryCacheEntry outcomes", () => {
     await expect(byNextTurn(milestones(run))).resolves.toEqual(Array(3).fill({
       status: "rejected", reason: kind === "error" ? raw : failure,
     }));
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "pending", isStale: true } });
+    expect(entry.peek()).toMatchObject({ status: "pending", isStale: true });
+    expect(runOf(entry).inFlight).toBeNull();
     expect(report).toHaveBeenCalledWith(expect.any(String), failure);
     expect(stream.observed).toBe(false);
   });
@@ -565,8 +583,8 @@ describe("QueryCacheEntry outcomes", () => {
     const failure = new Error("cannot publish");
     const { entry, requests } = promises({
       hooks: [{
-        onChange: ({ payload }) => {
-          if (payload.data !== 1) return;
+        onChange: (state) => {
+          if (state.data !== 1) return;
           if (source === "write hook") entry.invalidate();
           throw failure;
         },
@@ -579,73 +597,28 @@ describe("QueryCacheEntry outcomes", () => {
     expect(report).toHaveBeenCalledWith(expect.any(String), failure);
     expect(requests).toHaveLength(2);
     expect(requests[1].signal.aborted).toBe(false);
-    expect(entry.peek().inFlight?.signal).toBe(requests[1].signal);
+    expect(runOf(entry).abortController?.signal).toBe(requests[1].signal);
     requests[1].resolve(2);
     await flushMicrotasks();
-    expect(entry.peek().payload.data).toBe(2);
+    expect(entry.peek().data).toBe(2);
   });
 
-  it.each(["promise", "stream"])("a direct replacement stops a silent %s immediately", async (kind) => {
-    const stream = new Subject<number>();
-    const request = Promise.withResolvers<number>();
-    let run!: Run;
-    const entry = createEntry(() => kind === "promise" ? request.promise : stream, {
-      onQueryStarted: (_, ctx) => { run = ctx; },
-    });
-    const { payload } = entry.peek();
-    if (payload.status !== "pending") throw new Error("Expected an initial load");
-    const replacement = { payload, inFlight: null };
-    entry.set(replacement);
-    await expect(byNextTurn(milestones(run))).resolves.toEqual(Array(3).fill({
-      status: "rejected", reason: expect.objectContaining({ name: "AbortError" }),
-    }));
-    expect(stream.observed).toBe(false);
-    request.resolve(1);
-    stream.next(1);
-    await flushMicrotasks();
-    expect(entry.peek()).toBe(replacement);
-  });
-
-  it("preserves a request when a direct write keeps its public run", async () => {
-    const { entry, requests } = promises();
-    const state = { ...entry.peek() };
-    entry.set(state);
-    expect(entry.peek()).toBe(state);
-    expect(requests[0].signal.aborted).toBe(false);
-    requests[0].resolve(2);
-    await flushMicrotasks();
-    expect(entry.peek().payload.data).toBe(2);
-  });
-
-  it("rejects foreign and obsolete run views without cancelling the current request", () => {
-    const { entry, requests } = promises();
-    const other = promises();
-    const previous = entry.peek();
-    entry.holdManually();
-    entry.invalidate();
-    const current = entry.peek();
-    expect(() => entry.set(other.entry.peek())).toThrow(TypeError);
-    expect(() => entry.set(previous)).toThrow(TypeError);
-    expect(entry.peek()).toBe(current);
-    expect(requests[1].signal.aborted).toBe(false);
-    expect(other.requests[0].signal.aborted).toBe(false);
-    entry.complete();
-    other.entry.complete();
-  });
-
-  it("does not overwrite a replacement made during error mapping", async () => {
-    const replacement = { payload: { ...snapshot, updatedAt: 1, error: null, patchState: null }, inFlight: null };
-    let run!: Run;
+  it("does not overwrite a run started during error mapping", async () => {
+    const runs: Run[] = [];
     const { entry, requests } = promises({
       mapError: () => {
-        entry.set(replacement);
+        entry.invalidate();
         return "mapped";
       },
-      onQueryStarted: (_, ctx) => { run = ctx; },
+      onQueryStarted: (_, ctx) => { runs.push(ctx); },
     });
+    entry.holdManually();
     requests[0].reject(new Error("old"));
-    await expect(byNextTurn(run.$queryFulfilled)).rejects.toMatchObject({ name: "AbortError" });
-    expect(entry.peek()).toBe(replacement);
+    await expect(byNextTurn(runs[0].$queryFulfilled)).rejects.toMatchObject({ name: "AbortError" });
+    expect(entry.peek()).toMatchObject({ status: "pending", error: null });
+    requests[1].resolve(2);
+    await expect(byNextTurn(runs[1].$queryFulfilled)).resolves.toEqual({ data: 2 });
+    expect(entry.peek().data).toBe(2);
   });
 
   it("does not publish an error if the entry is removed during mapping", async () => {
@@ -668,7 +641,7 @@ describe("QueryCacheEntry outcomes", () => {
     let run!: Run;
     const { entry, sources } = streams({ onQueryStarted: (_, ctx) => { run = ctx; } });
     const effect = Signal.effect(() => {
-      if (entry.value$().payload.data === 1) throw reaction;
+      if (entry.value$().data === 1) throw reaction;
     });
     try {
       sources[0].next(1);
@@ -676,7 +649,8 @@ describe("QueryCacheEntry outcomes", () => {
       sources[0].next(2);
       sources[0].complete();
       await expect(byNextTurn(run.$queryStream.allReceived)).resolves.toBe(2);
-      expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "success", data: 2 } });
+      expect(entry.peek()).toMatchObject({ status: "success", data: 2 });
+      expect(runOf(entry).inFlight).toBeNull();
       expect(report).toHaveBeenCalledWith(expect.any(String), reaction);
     } finally {
       effect.unsubscribe();
@@ -716,12 +690,12 @@ describe("QueryCacheEntry outcomes", () => {
     });
     const effect = Signal.effect(() => {
       entry.start();
-      events.push(`returned ${entry.peek().payload.data}`);
+      events.push(`returned ${entry.peek().data}`);
     });
     token.set(2);
     effect.unsubscribe();
     expect(events).toEqual(["query 1", "hook 1", "subscribe 1", "returned 2"]);
-    expect(entry.peek().inFlight).toBeNull();
+    expect(runOf(entry).inFlight).toBeNull();
   });
 
   it("keeps the first emission when an observer replaces the stream during subscribe", async () => {
@@ -741,14 +715,14 @@ describe("QueryCacheEntry outcomes", () => {
       initialState: snapshot,
       onQueryStarted: (_, run) => { runs.push(run); },
     });
-    const subscription = entry.obs.subscribe(({ payload }) => {
-      if (payload.status === "success" && payload.data === 1) entry.invalidate();
+    const subscription = entry.obs.subscribe((state) => {
+      if (state.status === "success" && state.data === 1) entry.invalidate();
     });
     entry.invalidate();
 
     expect(teardown).toHaveBeenCalledOnce();
     expect(runs).toHaveLength(2);
-    expect(entry.peek().payload).toMatchObject({ status: "invalidating", data: 1 });
+    expect(entry.peek()).toMatchObject({ status: "invalidating", data: 1 });
     await expect(byNextTurn(milestones(runs[0]))).resolves.toEqual([
       { status: "fulfilled", value: { data: 1 } },
       { status: "fulfilled", value: 1 },
@@ -756,7 +730,8 @@ describe("QueryCacheEntry outcomes", () => {
     ]);
     replacement.resolve(2);
     await expect(byNextTurn(runs[1].$queryStream.allReceived)).resolves.toBe(2);
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "success", data: 2 } });
+    expect(entry.peek()).toMatchObject({ status: "success", data: 2 });
+    expect(runOf(entry).inFlight).toBeNull();
     subscription.unsubscribe();
   });
 
@@ -766,6 +741,38 @@ describe("QueryCacheEntry outcomes", () => {
       onQueryStarted: (_, ctx) => { run = ctx; },
     });
     await expect(byNextTurn(run.$queryStream.allReceived)).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("A producer refreshing its own entry", () => {
+  it.each(["promise", "stream"])("a %s producer joins its own run instead of starting another", async (kind) => {
+    const query = vi.fn(() => {
+      entry.invalidate({ inFlight: "join" });
+      return kind === "promise" ? Promise.resolve(2) : of(2);
+    });
+    const entry: QueryCacheEntry<number, number> = createEntry<number>(query, { initialState: snapshot });
+    entry.holdManually();
+    entry.invalidate();
+    await flushMicrotasks();
+    expect(query).toHaveBeenCalledOnce();
+    expect(entry.peek()).toMatchObject({ status: "success", data: 2, isStale: false });
+  });
+
+  it.each(["promise", "stream"])("a %s run replaced by its own producer never delivers", async (kind) => {
+    const subscribe = vi.fn();
+    const signals: AbortSignal[] = [];
+    const entry: QueryCacheEntry<number, number> = createEntry<number>((_, signal) => {
+      signals.push(signal);
+      if (signals.length === 2) return Promise.resolve(2);
+      entry.invalidate({ inFlight: "cancel" });
+      return kind === "promise" ? Promise.resolve(1) : new Observable(subscribe);
+    }, { initialState: snapshot });
+    entry.holdManually();
+    entry.invalidate();
+    await flushMicrotasks();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(entry.peek()).toMatchObject({ status: "success", data: 2 });
   });
 });
 
@@ -782,26 +789,27 @@ describe("QueryCacheEntry retry and invalidation", () => {
     await flushMicrotasks();
     const rejected = entry.peek();
     const updatedAt = initialState ? expect.any(Number) : null;
-    expect(rejected).toMatchObject({ inFlight: null, payload: { status: failed, data, error: failure, updatedAt } });
+    expect(rejected).toMatchObject({ status: failed, data, error: failure, updatedAt });
+    expect(runOf(entry).inFlight).toBeNull();
 
     release();
     entry.invalidate();
-    expect(entry.peek().payload).toMatchObject({ status: failed, isStale: true, error: failure });
+    expect(entry.peek()).toMatchObject({ status: failed, isStale: true, error: failure });
     expect(entry.retry()).toBe(true);
-    expect(entry.peek().payload).toMatchObject({ status, isStale: false, error: failure, data, updatedAt });
+    expect(entry.peek()).toMatchObject({ status, isStale: false, error: failure, data, updatedAt });
     const again = new Error("still offline");
     requests[1].reject(again);
     await flushMicrotasks();
-    expect(entry.peek().payload.error).toBe(again);
-    expect(rejected.payload.error).toBe(failure);
-    expect(rejected.payload.isStale).toBe(false);
+    expect(entry.peek().error).toBe(again);
+    expect(rejected.error).toBe(failure);
+    expect(rejected.isStale).toBe(false);
 
     entry.holdManually();
     entry.invalidate();
-    expect(entry.peek().payload).toMatchObject({ status, data, error: null });
+    expect(entry.peek()).toMatchObject({ status, data, error: null });
     requests[2].resolve(3);
     await flushMicrotasks();
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: 3, error: null });
+    expect(entry.peek()).toMatchObject({ status: "success", data: 3, error: null });
     expect(requests).toHaveLength(3);
   });
 
@@ -854,17 +862,17 @@ describe("QueryCacheEntry retry and invalidation", () => {
     const marked = entry.peek();
     entry.invalidate();
     expect(entry.peek()).toBe(marked);
-    expect(marked.payload).toMatchObject({ isStale: true, data: 1 });
+    expect(marked).toMatchObject({ isStale: true, data: 1 });
     expect(requests).toHaveLength(1);
 
     const release = entry.holdManually();
-    expect(entry.peek().payload).toMatchObject({ status: "invalidating", isStale: false, data: 1 });
+    expect(entry.peek()).toMatchObject({ status: "invalidating", isStale: false, data: 1 });
     requests[1].resolve(2);
     await flushMicrotasks();
     release();
     entry.holdManually();
     expect(requests).toHaveLength(2);
-    expect(entry.peek().payload.data).toBe(2);
+    expect(entry.peek().data).toBe(2);
   });
 
   it.each([
@@ -880,7 +888,7 @@ describe("QueryCacheEntry retry and invalidation", () => {
     entry.invalidate({ inFlight });
     expect(requests[0].signal.aborted).toBe(aborted);
     expect(requests).toHaveLength(aborted ? 2 : 1);
-    expect(entry.peek().payload.isStale).toBe(stale);
+    expect(entry.peek().isStale).toBe(stale);
   });
 
   it("an idle cancel after trail clears the flight but still owes a load", async () => {
@@ -888,13 +896,14 @@ describe("QueryCacheEntry retry and invalidation", () => {
     entry.invalidate({ inFlight: "trail" });
     entry.invalidate();
     expect(requests[0].signal.aborted).toBe(true);
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "pending", isStale: true } });
+    expect(entry.peek()).toMatchObject({ status: "pending", isStale: true });
+    expect(runOf(entry).inFlight).toBeNull();
     requests[0].resolve(1);
     await flushMicrotasks();
     expect(requests).toHaveLength(1);
     const fresh = entry.waitFor(Predicate.isSuccess, { hold: true });
     requests[1].resolve(2);
-    await expect(byNextTurn(fresh)).resolves.toMatchObject({ payload: { data: 2, isStale: false } });
+    await expect(byNextTurn(fresh)).resolves.toMatchObject({ data: 2, isStale: false });
     expect(entry.isMelting).toBe(true);
   });
 
@@ -908,21 +917,21 @@ describe("Trailing refresh", () => {
     entry.invalidate();
     entry.invalidate({ inFlight: "join" });
     expect(entry.peek()).toBe(marked);
-    expect(marked.payload.isStale).toBe(true);
+    expect(marked.isStale).toBe(true);
     expect(requests[0].signal.aborted).toBe(false);
 
     const seen: string[] = [];
-    const subscription = entry.obs.subscribe(({ payload }) => seen.push(payload.status));
+    const subscription = entry.obs.subscribe((state) => seen.push(state.status));
     expect(requests).toHaveLength(1);
     const intermediate = entry.waitFor(Predicate.isSettled);
     const fresh = entry.waitFor(Predicate.isRevalidated);
     if (outcome === "success") requests[0].resolve(1);
     else requests[0].reject("offline");
-    await expect(byNextTurn(intermediate)).resolves.toMatchObject({ payload: { status: outcome, isStale: true } });
+    await expect(byNextTurn(intermediate)).resolves.toMatchObject({ status: outcome, isStale: true });
     expect(seen).toEqual(["pending", outcome === "success" ? "invalidating" : "pending"]);
-    expect(entry.peek().payload).toMatchObject({ data: outcome === "success" ? 1 : null, error: null, isStale: false });
+    expect(entry.peek()).toMatchObject({ data: outcome === "success" ? 1 : null, error: null, isStale: false });
     requests[1].resolve(2);
-    await expect(byNextTurn(fresh)).resolves.toMatchObject({ payload: { status: "success", data: 2 } });
+    await expect(byNextTurn(fresh)).resolves.toMatchObject({ status: "success", data: 2 });
     expect(requests).toHaveLength(2);
     subscription.unsubscribe();
   });
@@ -936,13 +945,11 @@ describe("Trailing refresh", () => {
     const settled = entry.waitFor(Predicate.isSettled);
     const fresh = entry.waitFor(Predicate.isRevalidated);
     requests[0].reject("offline");
-    await expect(loaded).resolves.toMatchObject({ payload: { status: "invalidating", data: 10 } });
-    await expect(byNextTurn(settled)).resolves.toMatchObject({
-      payload: { status: "invalidate-error", error: "offline", isStale: true },
-    });
-    expect(entry.peek().payload).toMatchObject({ status: "invalidating", data: 10, error: null });
+    await expect(loaded).resolves.toMatchObject({ status: "invalidating", data: 10 });
+    await expect(byNextTurn(settled)).resolves.toMatchObject({ status: "invalidate-error", error: "offline", isStale: true });
+    expect(entry.peek()).toMatchObject({ status: "invalidating", data: 10, error: null });
     requests[1].resolve(20);
-    await expect(byNextTurn(fresh)).resolves.toMatchObject({ payload: { data: 20 } });
+    await expect(byNextTurn(fresh)).resolves.toMatchObject({ data: 20 });
   });
 
   it("releasing before settlement defers the follow-up until the next hold", async () => {
@@ -953,11 +960,12 @@ describe("Trailing refresh", () => {
     release();
     requests[0].resolve(20);
     await flushMicrotasks();
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "success", data: 20, isStale: true } });
+    expect(entry.peek()).toMatchObject({ status: "success", data: 20, isStale: true });
+    expect(runOf(entry).inFlight).toBeNull();
     expect(requests).toHaveLength(1);
     entry.holdManually();
     expect(requests).toHaveLength(2);
-    expect(entry.peek().payload).toMatchObject({ status: "invalidating", data: 20, isStale: false });
+    expect(entry.peek()).toMatchObject({ status: "invalidating", data: 20, isStale: false });
   });
 });
 
@@ -976,27 +984,27 @@ describe("Open streams", () => {
     expect(sources[0].observed).toBe(false);
     sources[0].next(99);
     expect(sources).toHaveLength(held ? 2 : 1);
-    expect(entry.peek().payload).toMatchObject({ data, isStale: !held });
+    expect(entry.peek()).toMatchObject({ data, isStale: !held });
     if (!held) entry.holdManually();
-    expect(entry.peek().payload).toMatchObject({ status: data === null ? "pending" : "invalidating", isStale: false });
+    expect(entry.peek()).toMatchObject({ status: data === null ? "pending" : "invalidating", isStale: false });
     sources[1].next(2);
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: 2 });
+    expect(entry.peek()).toMatchObject({ status: "success", data: 2 });
   });
 
   it.each(["join", "trail"] as const)("%s keeps accepting emissions until completion", (policy) => {
     const { entry, sources } = streams({ invalidateInFlight: policy });
     entry.invalidate();
     sources[0].next(1);
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: 1, isStale: policy === "trail" });
+    expect(entry.peek()).toMatchObject({ status: "success", data: 1, isStale: policy === "trail" });
     entry.holdManually();
     entry.invalidate();
     sources[0].next(2);
     expect(sources).toHaveLength(1);
-    expect(entry.peek().payload).toMatchObject({ data: 2, isStale: policy === "trail" });
+    expect(entry.peek()).toMatchObject({ data: 2, isStale: policy === "trail" });
 
     sources[0].complete();
     expect(sources).toHaveLength(policy === "trail" ? 2 : 1);
-    expect(entry.peek().payload).toMatchObject({
+    expect(entry.peek()).toMatchObject({
       status: policy === "trail" ? "invalidating" : "success", data: 2, isStale: false,
     });
   });
@@ -1006,18 +1014,18 @@ describe("Open streams", () => {
     if (kind === "error") sources[0].next(1);
     entry.invalidate();
     const statuses: string[] = [];
-    const subscription = entry.obs.subscribe(({ payload }) => statuses.push(payload.status));
-    const failed = entry.waitFor((state) => state.payload.error !== null);
+    const subscription = entry.obs.subscribe((state) => statuses.push(state.status));
+    const failed = entry.waitFor((state) => state.error !== null);
     if (kind === "empty") sources[0].complete();
     else sources[0].error("offline");
 
-    const { payload } = await byNextTurn(failed);
-    expect(payload).toMatchObject(kind === "empty"
+    const state = await byNextTurn(failed);
+    expect(state).toMatchObject(kind === "empty"
       ? { status: "error", error: expect.any(EmptyStreamError) }
       : { status: "invalidate-error", error: "offline", data: 1 });
     expect(statuses).toEqual(kind === "empty" ? ["pending", "pending"] : ["success", "invalidating"]);
     expect(sources).toHaveLength(2);
-    expect(entry.peek().payload).toMatchObject({ error: null, isStale: false });
+    expect(entry.peek()).toMatchObject({ error: null, isStale: false });
     subscription.unsubscribe();
   });
 
@@ -1026,7 +1034,7 @@ describe("Open streams", () => {
     const complete = vi.fn();
     entry.obs.subscribe({ complete });
     const held = entry.waitFor(Predicate.isSuccess, { hold: true });
-    const signal = entry.peek().inFlight!.signal;
+    const { signal } = runOf(entry).abortController!;
     entry.complete();
     await entry.$completed;
     await expect(held).rejects.toBeInstanceOf(CacheEntryRemovedError);
@@ -1041,7 +1049,7 @@ describe("Optimistic patches", () => {
   it("discards an emission if the stream closes during patch replay", () => {
     const { entry, sources } = streams<{ count: number }>();
     const [source] = sources;
-    const signal = entry.peek().inFlight!.signal;
+    const { signal } = runOf(entry).abortController!;
     source.next({ count: 1 });
     entry.createPatch((draft) => {
       if (draft.count === 5) source.complete();
@@ -1049,7 +1057,8 @@ describe("Optimistic patches", () => {
     });
 
     source.next({ count: 5 });
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { status: "success", data: { count: 2 } } });
+    expect(entry.peek()).toMatchObject({ status: "success", data: { count: 2 } });
+    expect(runOf(entry).inFlight).toBeNull();
     expect(signal.aborted).toBe(true);
   });
 
@@ -1080,7 +1089,7 @@ describe("Optimistic patches", () => {
     });
     entry.holdManually();
     entry.invalidate();
-    expect(entry.peek().payload).toMatchObject({ status: "invalidating", data: { count: 1 }, updatedAt: 0 });
+    expect(entry.peek()).toMatchObject({ status: "invalidating", data: { count: 1 }, updatedAt: 0 });
     const settled = vi.fn();
     void run.$queryStream.allReceived.then(settled, settled);
     const first = { count: 5 };
@@ -1088,19 +1097,20 @@ describe("Optimistic patches", () => {
     const published = entry.peek();
     await expect(byNextTurn(run.$queryFulfilled)).resolves.toEqual({ data: first });
     await expect(byNextTurn(run.$queryStream.firstReceived)).resolves.toBe(first);
-    expect(published.payload).toMatchObject({ status: "success", data: { count: 6 }, updatedAt: 100 });
+    expect(published).toMatchObject({ status: "success", data: { count: 6 }, updatedAt: 100 });
 
     now.mockReturnValue(200);
     const last = { count: 8 };
     source.next(last);
     await flushMicrotasks();
     expect(settled).not.toHaveBeenCalled();
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: { count: 9 }, updatedAt: 200 });
-    expect(published.payload).toMatchObject({ data: { count: 6 }, updatedAt: 100 });
+    expect(entry.peek()).toMatchObject({ status: "success", data: { count: 9 }, updatedAt: 200 });
+    expect(published).toMatchObject({ data: { count: 6 }, updatedAt: 100 });
     now.mockReturnValue(300);
     source.complete();
     await expect(byNextTurn(run.$queryStream.allReceived)).resolves.toBe(last);
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { data: { count: 9 }, updatedAt: 200 } });
+    expect(entry.peek()).toMatchObject({ data: { count: 9 }, updatedAt: 200 });
+    expect(runOf(entry).inFlight).toBeNull();
   });
 
   it.each(["retry", "invalidate"] as const)("preserves patches across a stream failure and %s", async (action) => {
@@ -1120,19 +1130,20 @@ describe("Optimistic patches", () => {
     await expect(byNextTurn(runs[0].$queryStream.allReceived)).rejects.toBe(raw);
     await expect(byNextTurn(runs[0].$queryFulfilled)).resolves.toEqual({ data: { count: 1 } });
     const failed = { status: "invalidate-error", error: "mapped", updatedAt: 100 };
-    expect(entry.peek()).toMatchObject({ inFlight: null, payload: { ...failed, data: { count: 2 } } });
+    expect(entry.peek()).toMatchObject({ ...failed, data: { count: 2 } });
+    expect(runOf(entry).inFlight).toBeNull();
     const edit = entry.createPatch((draft) => { draft.count += 10; })!;
-    expect(entry.peek().payload).toMatchObject({ ...failed, data: { count: 12 } });
+    expect(entry.peek()).toMatchObject({ ...failed, data: { count: 12 } });
 
     entry[action]();
     const refreshing = { status: "invalidating", error: action === "retry" ? "mapped" : null, updatedAt: 100 };
     edit.commit();
-    expect(entry.peek().payload).toMatchObject({ ...refreshing, data: { count: 12 } });
+    expect(entry.peek()).toMatchObject({ ...refreshing, data: { count: 12 } });
     // The server already includes the committed edit behind the pending one.
     sources[1].next({ count: 20 });
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: { count: 21 }, error: null, updatedAt: 200 });
+    expect(entry.peek()).toMatchObject({ status: "success", data: { count: 21 }, error: null, updatedAt: 200 });
     pending.abort();
-    expect(entry.peek().payload).toMatchObject({ data: { count: 20 }, patchState: null });
+    expect(entry.peek()).toMatchObject({ data: { count: 20 }, patchState: null });
     sources[1].complete();
     await expect(byNextTurn(runs[1].$queryStream.allReceived)).resolves.toEqual({ count: 20 });
   });
@@ -1144,20 +1155,20 @@ describe("Optimistic patches", () => {
     const middle = entry.createPatch((draft) => { draft.count *= 10; })!;
     const last = entry.createPatch((draft) => { draft.count += 5; })!;
     first.commit();
-    expect(entry.peek().payload).toMatchObject({ data: { count: 25 }, patchState: { originalData: { count: 2 } } });
+    expect(entry.peek()).toMatchObject({ data: { count: 25 }, patchState: { originalData: { count: 2 } } });
     last.commit();
     const waiting = entry.peek();
-    expect(waiting.payload).toMatchObject({
+    expect(waiting).toMatchObject({
       patchState: { originalData: { count: 2 }, patches: [{ status: "pending" }, { status: "committed" }] },
     });
     last.abort();
     expect(entry.peek()).toBe(waiting);
     middle.abort();
     const settled = entry.peek();
-    expect(settled.payload).toMatchObject({ status: "success", data: { count: 7 }, patchState: null });
+    expect(settled).toMatchObject({ status: "success", data: { count: 7 }, patchState: null });
     middle.commit();
     expect(entry.peek()).toBe(settled);
-    expect(original.payload).toMatchObject({ data: { count: 1 }, patchState: null });
+    expect(original).toMatchObject({ data: { count: 1 }, patchState: null });
   });
 
   it.each(["promise", "stream"])("keeps a patch made synchronously inside a %s producer", async (kind) => {
@@ -1168,12 +1179,12 @@ describe("Optimistic patches", () => {
     }, { initialState: { ...snapshot, data: { count: 1 } } });
     entry.holdManually();
     entry.invalidate();
-    expect(entry.peek().payload.data).toEqual({ count: 2 });
-    expect(entry.peek().inFlight?.isStream).toBe(kind === "stream");
+    expect(entry.peek().data).toEqual({ count: 2 });
+    expect(runOf(entry).isStream).toBe(kind === "stream");
     source.next({ count: 5 });
     source.complete();
     await flushMicrotasks();
-    expect(entry.peek().payload.data).toEqual({ count: 6 });
+    expect(entry.peek().data).toEqual({ count: 6 });
   });
 
   it("rolls back to the last successful refresh, even after a later failure", async () => {
@@ -1186,14 +1197,19 @@ describe("Optimistic patches", () => {
     entry.invalidate();
     requests[1].reject("offline");
     await flushMicrotasks();
-    expect(entry.peek().payload).toMatchObject({ status: "invalidate-error", data: { count: 6 }, error: "offline" });
+    expect(entry.peek()).toMatchObject({ status: "invalidate-error", data: { count: 6 }, error: "offline" });
     patch.abort();
-    expect(entry.peek().payload).toMatchObject({ data: { count: 5 }, patchState: null });
+    expect(entry.peek()).toMatchObject({ data: { count: 5 }, patchState: null });
   });
 
   type Items = { n: number }[];
   const initialState = { ...snapshot, data: [{ n: 1 }], updatedAt: 0 };
   const editFirst = (items: Items) => { items[0].n = 99; };
+
+  function patchFacts(state: TQueryEntryState<number, Items>) {
+    if (!("patchState" in state)) return null;
+    return state.patchState?.patches.map(({ status, forward, inverse }) => ({ status, forward, inverse }));
+  }
 
   function breakDependentPatch(entry: QueryCacheEntry<number, Items>) {
     const append = entry.createPatch((items) => { items.push({ n: 2 }); })!;
@@ -1210,7 +1226,7 @@ describe("Optimistic patches", () => {
     requests[0].resolve([]);
     await flushMicrotasks();
     expect(requests).toHaveLength(held ? 2 : 1);
-    expect(entry.peek().payload).toMatchObject({
+    expect(entry.peek()).toMatchObject({
       status: "invalidating", data: [{ n: 99 }], updatedAt: 0, isStale: !held,
       patchState: { isConsistencyViolation: true, patches: [] },
     });
@@ -1218,13 +1234,13 @@ describe("Optimistic patches", () => {
     if (!held) entry.holdManually();
     dropped.commit();
     const later = entry.createPatch((items) => { items[0].n++; })!;
-    expect(entry.peek().payload.data).toEqual([{ n: 100 }]);
+    expect(entry.peek().data).toEqual([{ n: 100 }]);
     later.abort();
-    expect(entry.peek().payload).toMatchObject({ data: [{ n: 99 }], patchState: { isConsistencyViolation: true } });
+    expect(entry.peek()).toMatchObject({ data: [{ n: 99 }], patchState: { isConsistencyViolation: true } });
     expect(requests).toHaveLength(2);
     requests[1].resolve([{ n: 5 }]);
     await flushMicrotasks();
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: [{ n: 5 }], patchState: null });
+    expect(entry.peek()).toMatchObject({ status: "success", data: [{ n: 5 }], patchState: null });
   });
 
   it("committing a later edit cannot confirm discarded data or start another load", async () => {
@@ -1235,7 +1251,7 @@ describe("Optimistic patches", () => {
     requests[0].resolve([]);
     await flushMicrotasks();
     entry.createPatch((items) => { items[0].n++; })!.commit();
-    expect(entry.peek().payload).toMatchObject({
+    expect(entry.peek()).toMatchObject({
       data: [{ n: 100 }], patchState: { isConsistencyViolation: true, patches: [] },
     });
     expect(requests).toHaveLength(2);
@@ -1245,13 +1261,53 @@ describe("Optimistic patches", () => {
     expect(requests).toHaveLength(3);
   });
 
-  it("ignores an obsolete handle after the entry has been restored", () => {
-    const { entry } = promises<Items>({ initialState });
-    const original = entry.peek();
+  it("does not change an earlier state when a patch settles or is rebased", () => {
+    const source = new Subject<Items>();
+    const entry = createEntry<Items>(() => source);
+    entry.holdManually();
+    source.next([{ n: 1 }]);
+    const recipe = (draft: Items) => { draft[draft.length - 1].n++; };
+    entry.createPatch(recipe);
+    const second = entry.createPatch(recipe)!;
+    const before = entry.peek();
+    const copy = structuredClone(patchFacts(before));
+    second.commit();
+    source.next([{ n: 5 }, { n: 6 }]);
+    expect(entry.peek().data).toEqual([{ n: 5 }, { n: 7 }]);
+    expect(patchFacts(before)).toEqual(copy);
+  });
+
+  it("keeps a rollback made while the error is being mapped", async () => {
+    let patch: IPatchHandle | null = null;
+    const { entry, requests } = promises<Items>({
+      initialState,
+      mapError: (error) => {
+        patch?.abort();
+        return error;
+      },
+    });
+    entry.holdManually();
+    entry.invalidate();
+    patch = entry.createPatch(editFirst);
+    requests[0].reject("failed");
+    await flushMicrotasks();
+    expect(entry.peek()).toMatchObject({
+      status: "invalidate-error", error: "failed", data: initialState.data, patchState: null,
+    });
+  });
+
+  it("ignores a handle settled after a server answer has superseded its patch", async () => {
+    const { entry, requests } = promises<Items>({ initialState });
+    entry.holdManually();
+    entry.invalidate();
     const patch = entry.createPatch(editFirst)!;
-    entry.set(original);
+    requests[0].resolve([]);
+    await flushMicrotasks();
+    requests[1].resolve([{ n: 5 }]);
+    await flushMicrotasks();
+    const answered = entry.peek();
     patch.abort();
-    expect(entry.peek()).toBe(original);
+    expect(entry.peek()).toBe(answered);
   });
 
   it.each(["promise", "stream", "complete"])("tears down a stream replaced during subscribe (%s)", async (kind) => {
@@ -1274,7 +1330,7 @@ describe("Optimistic patches", () => {
     expect(query).toHaveBeenCalledTimes(2);
     live.next([{ n: 5 }]);
     await flushMicrotasks();
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: [{ n: 5 }] });
+    expect(entry.peek()).toMatchObject({ status: "success", data: [{ n: 5 }] });
     entry.createPatch(editFirst);
     expect(onStreamPatch).toHaveBeenCalledTimes(kind === "stream" ? 1 : 0);
   });
@@ -1293,15 +1349,15 @@ describe("Optimistic patches", () => {
   describe.each(["cancel", "trail", "join"] as const)("discarded stream data under %s", (policy) => {
     it.each([true, false])("accepts a correction from the right source (refresh: %s)", (refresh) => {
       const { entry, sources, source } = discardedStream(policy, refresh);
-      expect(entry.peek().payload).toMatchObject({
+      expect(entry.peek()).toMatchObject({
         status: "invalidating", data: [{ n: 99 }], isStale: policy === "trail",
       });
       expect(source.observed).toBe(policy !== "cancel");
       const correcting = sources.at(-1)!;
       correcting.next([{ n: 5 }]);
-      expect(entry.peek().payload).toMatchObject({ status: "success", data: [{ n: 5 }], patchState: null });
+      expect(entry.peek()).toMatchObject({ status: "success", data: [{ n: 5 }], patchState: null });
       correcting.complete();
-      expect(entry.peek().payload.isStale).toBe(false);
+      expect(entry.peek().isStale).toBe(false);
       expect(sources).toHaveLength((refresh ? 2 : 1) + (policy === "join" ? 0 : 1));
     });
 
@@ -1312,7 +1368,7 @@ describe("Optimistic patches", () => {
       source.complete();
       expect(sources).toHaveLength(3);
       sources[2].next([{ n: 5 }]);
-      expect(entry.peek().payload).toMatchObject({ status: "success", data: [{ n: 5 }] });
+      expect(entry.peek()).toMatchObject({ status: "success", data: [{ n: 5 }] });
     });
   });
 
@@ -1320,11 +1376,11 @@ describe("Optimistic patches", () => {
     const { entry, sources, source, release } = discardedStream("join", false);
     if (!held) release();
     source.complete();
-    expect(entry.peek().payload).toMatchObject({ status: "invalidating", isStale: !held });
+    expect(entry.peek()).toMatchObject({ status: "invalidating", isStale: !held });
     expect(sources).toHaveLength(held ? 2 : 1);
     if (!held) entry.holdManually();
     sources[1].next([{ n: 5 }]);
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: [{ n: 5 }] });
+    expect(entry.peek()).toMatchObject({ status: "success", data: [{ n: 5 }] });
   });
 
   it("a broken dependent patch waits for the live source before requesting a correction", () => {
@@ -1332,12 +1388,12 @@ describe("Optimistic patches", () => {
     entry.holdManually();
     sources[0].next([{ n: 1 }]);
     breakDependentPatch(entry);
-    expect(entry.peek().payload).toMatchObject({ status: "invalidating", patchState: { isConsistencyViolation: true } });
+    expect(entry.peek()).toMatchObject({ status: "invalidating", patchState: { isConsistencyViolation: true } });
     expect(sources[0].observed).toBe(true);
     sources[0].complete();
     expect(sources).toHaveLength(2);
     sources[1].next([{ n: 5 }]);
-    expect(entry.peek().payload.data).toEqual([{ n: 5 }]);
+    expect(entry.peek().data).toEqual([{ n: 5 }]);
   });
 
   it("a broken dependent patch with no live source immediately requests a correction", async () => {
@@ -1347,6 +1403,6 @@ describe("Optimistic patches", () => {
     expect(requests).toHaveLength(1);
     requests[0].resolve([{ n: 5 }]);
     await flushMicrotasks();
-    expect(entry.peek().payload).toMatchObject({ status: "success", data: [{ n: 5 }], patchState: null });
+    expect(entry.peek()).toMatchObject({ status: "success", data: [{ n: 5 }], patchState: null });
   });
 });

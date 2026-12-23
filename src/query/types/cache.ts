@@ -1,6 +1,12 @@
 import type { IPatchHandle, TInvalidateOptions, TKeyed, TQueryEntryState } from "./common";
 import type { ReadonlySignal } from "@/signals/types";
 
+/*
+ *
+ * Only public types of Query module lives here.
+ *
+ */
+
 // ==================== Cache Options ====================
 
 export interface TWaitForOptions {
@@ -32,7 +38,6 @@ export interface IQueryCacheEntry<TArgs, TData> {
     predicate: (state: TQueryEntryState<TArgs, TData>) => boolean,
     options?: TWaitForOptions,
   ): Promise<TQueryEntryState<TArgs, TData>>;
-  set(state: TQueryEntryState<TArgs, TData>, actionName?: string): void;
   invalidate(opts?: TInvalidateOptions, actionName?: string): void;
 
   retry(actionName?: string): void;

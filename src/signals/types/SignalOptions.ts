@@ -6,7 +6,7 @@ export interface SignalLifecycleHook<T = any> {
 
 export type TBeforeDevtoolsPushFn<T = any> = (
   newValue: T,
-  push: (value: T, actionName?: string) => void,
+  push: (value: unknown, actionName?: string) => void,
   actionName?: string,
 ) => void;
 

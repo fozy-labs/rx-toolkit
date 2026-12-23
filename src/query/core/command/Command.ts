@@ -12,7 +12,7 @@ import { CommandClutch } from "./CommandClutch";
 import { buildCommandEntryState } from "./entry-state";
 import { LinkManager } from "./LinkManager";
 
-import type { IQueryCacheEntryOptions } from "../cache/QueryCacheEntry";
+import type { IQueryCacheEntryOptions } from "../cache/types";
 import type { TLinkedPatch } from "./LinkManager";
 import type {
   ICommand,

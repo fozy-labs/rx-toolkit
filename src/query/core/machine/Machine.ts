@@ -1,212 +1,219 @@
-import { QueryEntryStateError } from "../errors";
-import { createPatches } from "../patcher";
+import { createPatches, processPatchState, replayPatchEntries } from "../patcher";
 
-import { isDataState, processAllPatches, processPatches, replayPatches, withDataState } from "./machine-helpers";
+import type { TErrorRecord, TIdleRecord, TPendingRecord, TQueryInitialState, TQueryRecord } from "../cache/types";
+import type { TPatchResult } from "../patcher";
+import type { TPatchEntry, TPatchState } from "@/query/types";
 
-import type { TDataState, TDataStatus, TReplayOutcome } from "./machine-helpers";
-import type {
-  IPatchHandle,
-  TInFlight,
-  TPatchEntry,
-  TPatchState,
-  TQueryEntryErrorState,
-  TQueryEntryInvalidateErrorState,
-  TQueryEntryInvalidatingState,
-  TQueryEntryPendingState,
-  TQueryEntryState,
-  TQueryEntrySuccessState,
-} from "@/query/types";
+/*
+ *
+ * Pure transitions of the internal query record.
+ *
+ */
 
-export type TStartableState<TArgs, TData>
-  = TQueryEntryPendingState<TArgs> | TQueryEntryInvalidatingState<TArgs, TData>;
+export type TRunningRecord<TData> = Extract<TQueryRecord<TData>, { inFlight: Promise<TData> }>;
+export type TDataRecord<TData> = Extract<TQueryRecord<TData>, { hasData: true }>;
+export type TPatchedRecord<TData> = TDataRecord<TData> & { patchState: TPatchState<TData> };
 
-type TReceivableState<TArgs, TData> = TStartableState<TArgs, TData> | TQueryEntrySuccessState<TArgs, TData>;
-type TRetryableState<TArgs, TData> = TQueryEntryErrorState<TArgs> | TQueryEntryInvalidateErrorState<TArgs, TData>;
-type TInvalidatableState<TArgs, TData> = TRetryableState<TArgs, TData> | TQueryEntrySuccessState<TArgs, TData>;
+export type TFlight<TData> = Pick<TRunningRecord<TData>, "inFlight" | "abortController" | "isStream">;
 
-export type TRunningState<TArgs, TData> = TReceivableState<TArgs, TData> & { inFlight: TInFlight };
-
-// Replace the run without losing the payload variant or intersecting two incompatible runs.
-type TWithFlight<TState, TFlight> = { [K in keyof TState]: K extends "inFlight" ? TFlight : TState[K] };
-
-// A caller may have narrowed a field (e.g. patchState to null) before a transition replaces it.
-type TWithPayload<TState, TChanges> = {
-  [K in keyof TState]: K extends "payload" ? Omit<TState[K], keyof TChanges> & TChanges : TState[K];
-};
-
-type TPatched<TState extends TDataState<unknown, unknown>> = TWithPayload<TState, {
-  patchState: TPatchState<TState["payload"]["data"]> | null;
-}>;
-
-function withStale<TState extends TQueryEntryState<unknown, unknown>, TStale extends boolean>(
-  state: TState,
-  isStale: TStale,
-): TWithPayload<TState, { isStale: TStale }> {
-  return { ...state, payload: { ...state.payload, isStale } } as TWithPayload<TState, { isStale: TStale }>;
+/** `violated`: the pending patches did not fit and were dropped, a server answer has to correct the data. */
+export interface TOutcome<TData> {
+  record: TQueryRecord<TData>;
+  violated: boolean;
 }
 
-function invalidate<TArgs>(state: TQueryEntryErrorState<TArgs>): TQueryEntryPendingState<TArgs>;
-function invalidate<TArgs, TData>(
-  state: TQueryEntrySuccessState<TArgs, TData> | TQueryEntryInvalidateErrorState<TArgs, TData>,
-): TQueryEntryInvalidatingState<TArgs, TData>;
-function invalidate<TArgs, TData>(state: TInvalidatableState<TArgs, TData>): TStartableState<TArgs, TData>;
-function invalidate<TArgs, TData>(state: TInvalidatableState<TArgs, TData>): TStartableState<TArgs, TData> {
-  const { payload, inFlight } = state;
-  return payload.status === "error"
-    ? { payload: { ...payload, status: "pending", error: null, isStale: false }, inFlight: null }
-    : { payload: { ...payload, status: "invalidating", error: null, isStale: false }, inFlight };
+const NO_FLIGHT = { inFlight: null, abortController: null, isStream: false } as const;
+const NO_DATA = { hasData: false, data: null, updatedAt: null, patchState: null } as const;
+const NO_ERROR = { hasError: false, error: null } as const;
+
+/**
+ * Give up on the pending patches: drop them, flag the patch state and wait for
+ * the load that corrects the data.
+ *
+ * The data they produced stays shown, and becomes the base (`originalData`)
+ * until that load lands: with an empty stack, `data` must equal the base, or
+ * the next patch settle — a dropped patch's own handle, or a patch made
+ * afterwards — would recompute `data` from the old base and roll back changes
+ * nobody undid. So `originalData` is no confirmed data any more: the flag
+ * stays raised through later patches and settles until a server answer lands.
+ *
+ * `updatedAt` stays the timestamp of the last real settle, so no reader can
+ * mistake the optimistic data for a fresh server answer.
+ */
+function violate<TData>(record: TDataRecord<TData>): TPendingRecord<TData> {
+  const patchState = { originalData: record.data, patches: [], isConsistencyViolation: true };
+  const failure = record.isPending ? {} : NO_ERROR;
+  return record.inFlight
+    ? { ...record, ...failure, isPending: true, patchState }
+    : { ...record, ...failure, isPending: true, isStale: true, patchState };
 }
 
-/** A retry carries the previous failure until the run settles. */
-function retry<TArgs>(state: TQueryEntryErrorState<TArgs>): TQueryEntryPendingState<TArgs>;
-function retry<TArgs, TData>(
-  state: TQueryEntryInvalidateErrorState<TArgs, TData>,
-): TQueryEntryInvalidatingState<TArgs, TData>;
-function retry<TArgs, TData>(state: TRetryableState<TArgs, TData>): TStartableState<TArgs, TData>;
-function retry<TArgs, TData>({ payload }: TRetryableState<TArgs, TData>): TStartableState<TArgs, TData> {
-  return payload.status === "error"
-    ? { payload: { ...payload, status: "pending", isStale: false }, inFlight: null }
-    : { payload: { ...payload, status: "invalidating", isStale: false }, inFlight: null };
-}
+/**
+ * The record a patch settle leaves. After a consistency violation the data is
+ * no server answer until one lands, so the flag — and with it the patch state,
+ * however empty its stack — outlives every settle: only `receive` clears it.
+ */
+function foldPatches<TData>(record: TPatchedRecord<TData>, result: TPatchResult<TData>): TOutcome<TData> {
+  if (!result.ok) return { record: violate(record), violated: true };
 
-function fail<TArgs>(state: TQueryEntryPendingState<TArgs>, error: unknown): TQueryEntryErrorState<TArgs>;
-function fail<TArgs, TData>(
-  state: TQueryEntrySuccessState<TArgs, TData> | TQueryEntryInvalidatingState<TArgs, TData>,
-  error: unknown,
-): TQueryEntryInvalidateErrorState<TArgs, TData>;
-function fail<TArgs, TData>(state: TRunningState<TArgs, TData>, error: unknown): TRetryableState<TArgs, TData>;
-function fail<TArgs, TData>(state: TReceivableState<TArgs, TData>, error: unknown): TRetryableState<TArgs, TData>;
-function fail<TArgs, TData>(state: TReceivableState<TArgs, TData>, error: unknown): TRetryableState<TArgs, TData> {
-  const { payload } = state;
-  return payload.status === "pending"
-    ? { payload: { ...payload, status: "error", error }, inFlight: null }
-    : { payload: { ...payload, status: "invalidate-error", error }, inFlight: null };
-}
-
-/** Only the transition that discarded a replay reports a violation. */
-type TOutcome<TState extends { payload: { args: unknown; data: unknown } }>
-  = | { state: TState; violated: false }
-    | { state: TQueryEntryInvalidatingState<TState["payload"]["args"], TState["payload"]["data"]>; violated: true };
-
-function outcome<TArgs, TData, TStatus extends TDataStatus>(result: TReplayOutcome<TArgs, TData, TStatus>) {
-  return result.ok
-    ? { state: result.state, violated: false as const }
-    : { state: result.state, violated: true as const };
-}
-
-type TReceived<TArgs, TData> = TOutcome<TQueryEntrySuccessState<TArgs, TData>>;
-
-function receive<TArgs, TData>(
-  state: TQueryEntryPendingState<TArgs>,
-  data: TData,
-): { state: TQueryEntrySuccessState<TArgs, TData>; violated: false };
-function receive<TArgs, TData>(state: TRunningState<TArgs, TData>, data: TData): TReceived<TArgs, TData>;
-function receive<TArgs, TData>(state: TReceivableState<TArgs, TData>, data: TData): TReceived<TArgs, TData>;
-function receive<TArgs, TData>(state: TReceivableState<TArgs, TData>, data: TData): TReceived<TArgs, TData> {
-  const { payload, inFlight } = state;
-  const updatedAt = Date.now();
-  if (isDataState(state) && state.payload.patchState) {
-    return outcome(replayPatches(state, "success", data, state.payload.patchState.patches, updatedAt));
-  }
-
-  const next: TQueryEntrySuccessState<TArgs, TData> = {
-    payload: { ...payload, status: "success", data, error: null, updatedAt, patchState: null },
-    inFlight: inFlight?.isStream ? inFlight : null,
+  const { data, patchState } = result;
+  return {
+    record: {
+      ...record,
+      data,
+      patchState: record.patchState.isConsistencyViolation
+        ? {
+          originalData: patchState ? patchState.originalData : data,
+          patches: patchState?.patches ?? [],
+          isConsistencyViolation: true,
+        }
+        : patchState,
+    },
+    violated: false,
   };
-  return { state: next, violated: false };
-}
-
-function finish<TState extends TDataState<unknown, unknown>>(
-  state: TState,
-  method: "finishPatch" | "finishAllPatches",
-): TOutcome<TPatched<TState>> {
-  const { patchState } = state.payload;
-  if (!patchState) throw new QueryEntryStateError(method, "no active patchState");
-  const process = method === "finishPatch" ? processPatches : processAllPatches;
-  // A successful settle rebuilds the same status and preserves the run.
-  return outcome(process(state, patchState)) as TOutcome<TPatched<TState>>;
 }
 
 export const Machine = {
-  hasData: isDataState,
+  create<TData>(initial?: TQueryInitialState<unknown, TData>): TQueryRecord<TData> {
+    if (!initial) return { isPending: false, isStale: false, ...NO_DATA, ...NO_ERROR, ...NO_FLIGHT };
+    if (initial.status === "pending") return { isPending: true, isStale: true, ...NO_DATA, ...NO_ERROR, ...NO_FLIGHT };
 
-  isRunning<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): state is TRunningState<TArgs, TData> {
-    return state.inFlight !== null;
+    const { data, isStale, updatedAt = Date.now() } = initial;
+    return { isPending: false, isStale, hasData: true, data, updatedAt, patchState: null, ...NO_ERROR, ...NO_FLIGHT };
   },
 
-  canRetry<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): state is TRetryableState<TArgs, TData> {
-    return state.payload.status === "error" || state.payload.status === "invalidate-error";
+  isIdle<TData>(record: TQueryRecord<TData>): record is TIdleRecord {
+    return !record.isPending && !record.hasData && !record.hasError;
   },
 
-  canStart<TArgs, TData>(state: TQueryEntryState<TArgs, TData>): state is TStartableState<TArgs, TData> {
-    return state.payload.status === "pending" || state.payload.status === "invalidating";
+  isRunning<TData>(record: TQueryRecord<TData>): record is TRunningRecord<TData> {
+    return record.inFlight !== null;
   },
 
-  markStale<TState extends TQueryEntryState<unknown, unknown>>(state: TState) {
-    return withStale(state, true);
+  hasData<TData>(record: TQueryRecord<TData>): record is TDataRecord<TData> {
+    return record.hasData;
   },
 
-  unmarkStale<TState extends TQueryEntryState<unknown, unknown>>(state: TState) {
-    return withStale(state, false);
+  hasPatches<TData>(record: TQueryRecord<TData>): record is TPatchedRecord<TData> {
+    return record.patchState !== null;
   },
 
-  abort<TState extends TRunningState<unknown, unknown>>(state: TState): TWithFlight<TState, null> {
-    return { ...state, inFlight: null };
+  canRetry<TData>(record: TQueryRecord<TData>): record is TErrorRecord<TData> {
+    return !record.isPending && record.hasError;
   },
 
-  closeStream<TState extends TRunningState<unknown, unknown>>(
-    state: TState,
-  ): TWithFlight<TWithPayload<TState, { isStale: boolean }>, null> {
-    const { payload } = state;
-    const isStale = payload.isStale || payload.status === "pending" || payload.status === "invalidating";
-    return { ...state, payload: { ...payload, isStale }, inFlight: null };
+  /** Owe a load: after the current run, or on the next activation. */
+  markStale<TData>(record: TQueryRecord<TData>): Exclude<TQueryRecord<TData>, TIdleRecord> {
+    return Machine.isIdle(record)
+      ? { ...record, isPending: true, isStale: true }
+      : { ...record, isStale: true };
   },
 
-  invalidate,
-  retry,
-
-  start<TState extends TStartableState<unknown, unknown>, TFlight extends TInFlight>(
-    state: TState,
-    inFlight: TFlight,
-  ): TWithFlight<TState, TFlight> {
-    return { ...state, inFlight } as TWithFlight<TState, TFlight>;
+  start<TData>(record: TIdleRecord, flight: TFlight<TData>): TPendingRecord<TData> {
+    return { ...record, ...flight, isPending: true };
   },
 
-  fail,
-  receive,
+  /** The producer returned a stream: the run stays open after an answer. */
+  openStream<TData>(record: TRunningRecord<TData>): TRunningRecord<TData> {
+    return { ...record, isStream: true };
+  },
 
-  createPatch<TState extends TDataState<unknown, unknown>>(
-    state: TState,
-    patchFn: (data: TState["payload"]["data"]) => void,
-    onSettle?: () => void,
-  ): { state: TPatched<TState>; handle: IPatchHandle } {
-    const { data, patchState } = state.payload;
-    const [nextData, forward, inverse] = createPatches(data, patchFn);
-    const entry: TPatchEntry = { forward, inverse, status: "pending", recipe: patchFn };
-    const next = withDataState(state, nextData, {
-      originalData: patchState?.originalData ?? data,
-      patches: [...(patchState?.patches ?? []), entry],
-      isConsistencyViolation: patchState?.isConsistencyViolation ?? false,
-    });
+  /** Load a fresh result, replacing the current run. A retry still waiting keeps the failure it retries. */
+  invalidate<TData>(record: TQueryRecord<TData>, flight: TFlight<TData>): TPendingRecord<TData> {
+    return record.isPending
+      ? { ...record, ...flight, isStale: false }
+      : { ...record, ...NO_ERROR, ...flight, isPending: true, isStale: false };
+  },
 
-    function settle(status: "committed" | "aborted") {
-      if (entry.status !== "pending") return;
-      entry.status = status;
-      onSettle?.();
-    }
+  /** Load again, carrying the failure until the run settles. */
+  retry<TData>(record: TErrorRecord<TData>, flight: TFlight<TData>): TPendingRecord<TData> {
+    return { ...record, ...flight, isPending: true, isStale: false };
+  },
 
+  /** Drop the run: the load it was making is still owed. */
+  cancel<TData>(record: TRunningRecord<TData>): TQueryRecord<TData> {
+    return { ...record, ...NO_FLIGHT, isStale: true };
+  },
+
+  /** The stream completed. Still waiting for its data means that a load is owed. */
+  closeStream<TData>(record: TRunningRecord<TData>): TQueryRecord<TData> {
+    return record.isPending
+      ? { ...record, ...NO_FLIGHT, isStale: true }
+      : { ...record, ...NO_FLIGHT };
+  },
+
+  fail<TData>(record: TRunningRecord<TData>, error: unknown): TErrorRecord<TData> {
+    return { ...record, ...NO_FLIGHT, isPending: false, hasError: true, error };
+  },
+
+  /**
+   * Accept a server answer. It supersedes every settled patch — a committed one
+   * is already in it, an aborted one never happened — so only the pending ones
+   * are replayed. If they do not fit, the answer is unusable: a one-shot run is
+   * spent and a new load is owed, a stream corrects the data with its next emission.
+   */
+  receive<TData>(record: TRunningRecord<TData>, answer: TData): TOutcome<TData> {
+    const accept = (data: TData, patchState: TPatchState<TData> | null): TOutcome<TData> => {
+      const next = { ...NO_ERROR, isPending: false, isStale: record.isStale, hasData: true, data, patchState } as const;
+      const updatedAt = Date.now();
+      return {
+        record: record.isStream
+          ? { ...next, updatedAt, inFlight: record.inFlight, abortController: record.abortController, isStream: true }
+          : { ...next, updatedAt, ...NO_FLIGHT },
+        violated: false,
+      };
+    };
+
+    if (!Machine.hasPatches(record)) return accept(answer, null);
+
+    const pending = record.patchState.patches.filter((patch) => patch.status === "pending");
+    const result = replayPatchEntries(answer, pending);
+    if (result.ok) return accept(result.data, result.patchState);
+
+    const waiting = violate(record);
     return {
-      // withDataState preserves the status and the current run.
-      state: next as TPatched<TState>,
-      handle: { commit: () => settle("committed"), abort: () => settle("aborted") },
+      record: record.isStream ? waiting : { ...waiting, ...NO_FLIGHT, isStale: true },
+      violated: true,
     };
   },
 
-  finishPatch<TState extends TDataState<unknown, unknown>>(state: TState) {
-    return finish(state, "finishPatch");
+  createPatch<TData>(
+    record: TDataRecord<TData>,
+    recipe: (data: TData) => void,
+  ): { record: TPatchedRecord<TData>; id: symbol } {
+    const { patchState } = record;
+    const [data, forward, inverse] = createPatches(record.data, recipe);
+    const id = Symbol("patch");
+    const entry: TPatchEntry = { id, forward, inverse, status: "pending", recipe };
+
+    return {
+      record: {
+        ...record,
+        data,
+        patchState: {
+          originalData: patchState ? patchState.originalData : record.data,
+          patches: [...(patchState?.patches ?? []), entry],
+          isConsistencyViolation: patchState?.isConsistencyViolation ?? false,
+        },
+      },
+      id,
+    };
   },
 
-  finishAllPatches<TState extends TDataState<unknown, unknown>>(state: TState) {
-    return finish(state, "finishAllPatches");
+  /** `null`: the patch is no longer pending — already settled, or dropped by a violation. */
+  settlePatch<TData>(
+    record: TQueryRecord<TData>,
+    id: symbol,
+    status: "committed" | "aborted",
+  ): TOutcome<TData> | null {
+    if (!Machine.hasPatches(record)) return null;
+    const { patches } = record.patchState;
+    if (!patches.some((patch) => patch.id === id && patch.status === "pending")) return null;
+
+    const patchState = {
+      ...record.patchState,
+      patches: patches.map((patch) => patch.id === id ? { ...patch, status } : patch),
+    };
+    return foldPatches(record, processPatchState(patchState));
   },
 };

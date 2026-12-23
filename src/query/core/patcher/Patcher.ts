@@ -3,23 +3,19 @@ import { applyPatches, enableMapSet, enablePatches, produceWithPatches } from "i
 import type { TPatchEntry, TPatchState } from "@/query/types";
 import type { Patch } from "immer";
 
-// Global, additive Immer switches shared with the application's own Immer.
-// Without MapSet, Immer throws on any Map / Set it meets in query data.
+// === Immer global config ===
+
 enablePatches();
 enableMapSet();
 
-// ==================== Result Type ====================
+// === Result Type ===
 
 export type TPatchResult<TData> = { ok: true; data: TData; patchState: TPatchState<TData> | null } | { ok: false };
 
-// ==================== Low-level Immer Operations ====================
+// === Low-level Immer Operations ===
 
 export function createPatches<T>(base: T, recipe: (draft: T) => void): [T, Patch[], Patch[]] {
   return produceWithPatches(base, recipe) as [T, Patch[], Patch[]];
-}
-
-export function applyForwardPatches<T>(base: T, patches: Patch[]): T {
-  return applyPatches(base as any, patches) as T;
 }
 
 export function rebasePatches<T>(base: T, forwardPatches: Patch[]): [T, Patch[], Patch[]] {
@@ -28,30 +24,15 @@ export function rebasePatches<T>(base: T, forwardPatches: Patch[]): [T, Patch[],
   }) as unknown as [T, Patch[], Patch[]];
 }
 
-// ==================== High-level Patch Operations ====================
+// === High-level Patch Operations ===
 
-/**
- * Re-apply a patch entry onto `base`. An entry recorded with a recipe re-runs
- * it through Immer — the recipe was written against the data it finds (a
- * `findIndex` + a `-1` guard, not a fixed position), so it still lands on the
- * element it targeted where the recorded positional patches would hit a
- * neighbour. An entry without a recipe replays its recorded forward patches.
- * Either way the re-derived `forward` / `inverse` replace the recorded pair,
- * so a later abort undoes what was actually applied.
- */
-function replayEntry<T>(base: T, entry: TPatchEntry): T {
-  const [next, forward, inverse] = entry.recipe
+function replayEntry<T>(base: T, entry: TPatchEntry): { data: T; entry: TPatchEntry } {
+  const [data, forward, inverse] = entry.recipe
     ? createPatches(base, entry.recipe)
     : rebasePatches(base, entry.forward);
-  entry.forward = forward;
-  entry.inverse = inverse;
-  return next;
+  return { data, entry: { ...entry, forward, inverse } };
 }
 
-/**
- * Replay a list of patch entries onto new base data.
- * Pure data operation — no machine-state knowledge.
- */
 export function replayPatchEntries<TData>(baseData: TData, patches: TPatchEntry[]): TPatchResult<TData> {
   let currentData = baseData;
   const replayedPatches: TPatchEntry[] = [];
@@ -63,8 +44,9 @@ export function replayPatchEntries<TData>(baseData: TData, patches: TPatchEntry[
     }
 
     try {
-      currentData = replayEntry(currentData, p);
-      replayedPatches.push(p);
+      const replayed = replayEntry(currentData, p);
+      currentData = replayed.data;
+      replayedPatches.push(replayed.entry);
     } catch {
       return { ok: false };
     }
@@ -73,9 +55,6 @@ export function replayPatchEntries<TData>(baseData: TData, patches: TPatchEntry[
   const hasPending = replayedPatches.some((p) => p.status === "pending");
 
   if (!hasPending) {
-    // Nothing pending: aborted entries were skipped in the pass above and
-    // the committed ones were already replayed in order on the same base —
-    // `currentData` is the final data, no second replay needed.
     return { ok: true, data: currentData, patchState: null };
   }
 
@@ -90,11 +69,6 @@ export function replayPatchEntries<TData>(baseData: TData, patches: TPatchEntry[
   };
 }
 
-/**
- * Process a patch state: fold settled independent patches, then replay remaining.
- * Stops at the first pending patch — patches after it are left as-is.
- * Pure data operation — no machine-state knowledge.
- */
 export function processPatchState<TData>(patchState: TPatchState<TData>): TPatchResult<TData> {
   const patches = [...patchState.patches];
   let originalData = patchState.originalData;
@@ -107,7 +81,7 @@ export function processPatchState<TData>(patchState: TPatchState<TData>): TPatch
     for (const p of independentPatches) {
       if (p.status === "committed") {
         try {
-          originalData = replayEntry(originalData, p);
+          originalData = replayEntry(originalData, p).data;
         } catch {
           return { ok: false };
         }
@@ -121,37 +95,4 @@ export function processPatchState<TData>(patchState: TPatchState<TData>): TPatch
   }
 
   return replayPatchEntries(originalData, patches);
-}
-
-/**
- * Process ALL settled patches in a patch state, continuing past pending ones.
- * Committed patches are rebased and folded into originalData;
- * aborted patches are dropped; pending patches are kept and rebased.
- * Pure data operation — no machine-state knowledge.
- */
-export function processAllSettledPatches<TData>(patchState: TPatchState<TData>): TPatchResult<TData> {
-  let committedData = patchState.originalData;
-  const pendingEntries: TPatchEntry[] = [];
-
-  for (const p of patchState.patches) {
-    if (p.status === "aborted") continue;
-
-    if (p.status === "committed") {
-      try {
-        committedData = replayEntry(committedData, p);
-      } catch {
-        return { ok: false };
-      }
-      continue;
-    }
-
-    // pending
-    pendingEntries.push(p);
-  }
-
-  if (pendingEntries.length === 0) {
-    return { ok: true, data: committedData, patchState: null };
-  }
-
-  return replayPatchEntries(committedData, pendingEntries);
 }

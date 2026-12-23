@@ -5,11 +5,12 @@ import { abortReason } from "../../lib/abortReason";
 import { toKeyed as toKeyedUtil } from "../../lib/toKeyed";
 import { Predicate } from "../cache/Predicates";
 import { QueryCacheEntry } from "../cache/QueryCacheEntry";
+import { Machine } from "../machine/Machine";
 
 import { buildEntryState, IDLE_ENTRY_STATE } from "./entry-state";
 import { ResourceSwr } from "./ResourceSwr";
 
-import type { IQueryCacheEntryOptions } from "../cache/QueryCacheEntry";
+import type { IQueryCacheEntryOptions } from "../cache/types";
 import type {
   IResource,
   IResourceConfig,
@@ -184,7 +185,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     const entry = this._cache.get(keyed.key);
     if (!entry) return this._load(keyed, signal);
 
-    if (entry.peek().payload.status === "error") entry.retry();
+    if (entry.peek().status === "error") entry.retry();
 
     let state = entry.peek();
     if (Predicate.isLoaded(state)) {
@@ -193,8 +194,8 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
       state = await entry.waitFor(Predicate.isLoaded, { hold: true, signal });
     }
 
-    if (!Predicate.isDataState(state)) throw state.payload.error;
-    return state.payload.data;
+    if (!Predicate.isDataState(state)) throw state.error;
+    return state.data;
   }
 
   /**
@@ -207,28 +208,29 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     const keyed = this.toKeyed(args);
     const entry = this._cache.get(keyed.key);
     if (!entry) return this._load(keyed, signal);
-    const before = entry.peek();
-    const join = before.inFlight && inFlight === "join";
+    const { state: record, value: before } = entry.cell$.peek();
+    const isRunning = Machine.isRunning(record);
+    const join = isRunning && inFlight === "join";
 
-    if (join && before.payload.status === "success") {
+    if (join && before.status === "success") {
       entry.nudge();
-      return before.payload.data;
+      return before.data;
     }
 
     // Only the caller requesting a trailing run skips the current outcome.
-    const accepts = before.inFlight && inFlight === "trail" ? Predicate.isRevalidated : Predicate.isSettled;
+    const accepts = isRunning && inFlight === "trail" ? Predicate.isRevalidated : Predicate.isSettled;
     const result = entry.waitFor(
       accepts(before) ? (state) => state !== before && accepts(state) : accepts,
       { hold: true, signal },
     );
 
-    if (!join && entry.peek() === before) {
+    if (!join && entry.cell$.peek().state === record) {
       // Taking the hold may have already started a marked entry's refresh.
-      if (before.payload.status === "error") entry.retry();
+      if (before.status === "error") entry.retry();
       else entry.invalidate({ inFlight });
     }
 
-    const { payload } = await result;
+    const payload = await result;
     if (payload.status !== "success") throw payload.error;
     return payload.data;
   }
@@ -280,7 +282,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     // A synchronous stream can deliver several values before start() returns.
     const result = entry.waitFor(Predicate.isSettled, { hold: true, signal });
     this._registerEntry(entry);
-    const { payload } = await result;
+    const payload = await result;
     if (payload.status !== "success") throw payload.error;
     return payload.data;
   }
@@ -379,7 +381,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     const onCacheEntryAdded = this._onCacheEntryAdded;
     if (!onCacheEntryAdded) return;
 
-    const $cacheDataLoaded = entry.waitFor(Predicate.isSuccess).then(({ payload }) => payload.data!);
+    const $cacheDataLoaded = entry.waitFor(Predicate.isSuccess).then((payload) => payload.data!);
     void $cacheDataLoaded.catch(() => {});
 
     const ctx = { entry, $cacheDataLoaded, $cacheEntryRemoved: entry.$completed };

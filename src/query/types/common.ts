@@ -14,17 +14,10 @@ export type TArgsOrVoidOrSkip<TArgs> = TArgs extends void ? void | typeof SKIP :
 // ==================== Query Entry State ====================
 
 /**
- * Status of a single cache entry — the raw record a {@link IQueryCacheEntry}
- * stores and publishes through `state$`. Readers usually observe the derived
+ * Status of a single {@link IQueryCacheEntry} instanse. Readers usually observe the derived
  * clutch / entry state instead (see `TClutchStatus`).
  */
 export type TQueryEntryStatus = "pending" | "success" | "error" | "invalidating" | "invalidate-error";
-
-/** Live read-only view of the current request. */
-export type TInFlight = {
-  readonly signal: AbortSignal;
-  readonly isStream: boolean;
-};
 
 // In the in-flight states (`pending`, `invalidating`) `error` is the failure the
 // run retries: a load started by `retry()` carries it until the run settles,
@@ -32,72 +25,58 @@ export type TInFlight = {
 // separate retry flag — a retry in flight *is* `error !== null`.
 
 export interface TQueryEntryPendingState<TArgs> {
-  payload: {
-    status: "pending";
-    args: TArgs;
-    data: null;
-    error: unknown;
-    updatedAt: null;
-    isStale: boolean;
-  };
-  inFlight: TInFlight | null;
+  status: "pending";
+  args: TArgs;
+  data: null;
+  error: unknown;
+  updatedAt: null;
+  isStale: boolean;
 }
 
 export interface TQueryEntrySuccessState<TArgs, TData> {
-  payload: {
-    status: "success";
-    args: TArgs;
-    data: TData;
-    error: null;
-    updatedAt: number;
-    patchState: TPatchState<TData> | null;
-    isStale: boolean;
-  };
-  inFlight: TInFlight | null;
+  status: "success";
+  args: TArgs;
+  data: TData;
+  error: null;
+  updatedAt: number;
+  patchState: TPatchState<TData> | null;
+  isStale: boolean;
 }
 
 export interface TQueryEntryErrorState<TArgs> {
-  payload: {
-    status: "error";
-    args: TArgs;
-    data: null;
-    error: unknown;
-    updatedAt: null;
-    isStale: boolean;
-  };
-  inFlight: null;
+  status: "error";
+  args: TArgs;
+  data: null;
+  error: unknown;
+  updatedAt: null;
+  isStale: boolean;
 }
 
 export interface TQueryEntryInvalidatingState<TArgs, TData> {
-  payload: {
-    status: "invalidating";
-    args: TArgs;
-    data: TData;
-    error: unknown;
-    updatedAt: number;
-    patchState: TPatchState<TData> | null;
-    isStale: boolean;
-  };
-  inFlight: TInFlight | null;
+  status: "invalidating";
+  args: TArgs;
+  data: TData;
+  error: unknown;
+  updatedAt: number;
+  patchState: TPatchState<TData> | null;
+  isStale: boolean;
 }
 
 export interface TQueryEntryInvalidateErrorState<TArgs, TData> {
-  payload: {
-    status: "invalidate-error";
-    args: TArgs;
-    data: TData;
-    error: unknown;
-    updatedAt: number;
-    patchState: TPatchState<TData> | null;
-    isStale: boolean;
-  };
-  inFlight: null;
+  status: "invalidate-error";
+  args: TArgs;
+  data: TData;
+  error: unknown;
+  updatedAt: number;
+  patchState: TPatchState<TData> | null;
+  isStale: boolean;
 }
 
 /**
- * The state of one cache entry: an immutable record. Every transition
+ * The state of one cache entry: a flat, immutable record. Every transition
  * produces a new record; the entry publishes it through
- * `IQueryCacheEntry.state$`.
+ * `IQueryCacheEntry.value$`. The query run is not part of it: the entry
+ * keeps it privately.
  */
 export type TQueryEntryState<TArgs, TData>
   = | TQueryEntryPendingState<TArgs>
@@ -109,6 +88,8 @@ export type TQueryEntryState<TArgs, TData>
 // ==================== Patch Types ====================
 
 export interface TPatchEntry {
+  /** Stays the same when the entry is rebased or settled. */
+  id: symbol;
   forward: Patch[];
   inverse: Patch[];
   status: "pending" | "committed" | "aborted";

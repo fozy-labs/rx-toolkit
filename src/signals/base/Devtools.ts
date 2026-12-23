@@ -25,14 +25,14 @@ export const Devtools = {
 
     const key = createKey(options.key, options.base);
 
-    let stateDevtools: ReturnType<typeof createStateDevtools<T>> | null = null;
+    let stateDevtools: ReturnType<typeof createStateDevtools<unknown>> | null = null;
 
-    const push = (value: T, actionName?: string) => {
+    const push = (value: unknown, actionName?: string) => {
       if (!stateDevtools) {
         // Never materialize an entry just to mark it completed: a signal
         // that was disposed before its first real value must not appear
         // in devtools as a ghost "$COMPLETED" record.
-        if ((value as unknown) === COMPLETED) return;
+        if (value === COMPLETED) return;
         stateDevtools = createStateDevtools(key, value);
         return;
       }
@@ -58,7 +58,7 @@ export const Devtools = {
     // it bypasses beforeDevtoolsPush: a transform only ever sees real values
     // and can neither swallow the marker nor mistake it for state.
     update.complete = () => {
-      push(COMPLETED as T);
+      push(COMPLETED);
     };
 
     return update;

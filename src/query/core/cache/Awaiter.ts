@@ -19,7 +19,6 @@ interface IWaiter<T> {
 
 export class Awaiter<T> {
   private _waiters?: Set<IWaiter<T>>;
-  private _disposed = false;
 
   getHook(): SignalLifecycleHook<T> {
     // StateNode's finalization registry holds its hooks strongly.
@@ -30,10 +29,16 @@ export class Awaiter<T> {
     };
   }
 
-  waitFor(entry: CacheEntry<T>, predicate: TPredicate<T>, { hold = false, signal }: TWaitForOptions = {}): Promise<T> {
+  waitFor<E extends CacheEntry<any, T>>(
+    entry: E,
+    predicate: TPredicate<T>,
+    { hold = false, signal }: TWaitForOptions = {},
+  ): Promise<T> {
     if (signal?.aborted) return Promise.reject(abortReason(signal));
-    if (this._disposed || entry.isCompleted) return Promise.reject(new CacheEntryRemovedError("waitFor settled"));
+    if (entry.isCompleted) return Promise.reject(new CacheEntryRemovedError("waitFor settled"));
+
     const waiters = this._waiters ??= new Set<IWaiter<T>>();
+
     for (const waiter of waiters) {
       if (waiter.predicate === predicate && waiter.hold === hold && waiter.signal === signal) {
         return waiter.resolver.promise;
@@ -41,7 +46,7 @@ export class Awaiter<T> {
     }
 
     try {
-      const state = entry.peek();
+      const state = entry.value$.peek();
       const matches = untracked(() => predicate(state));
       if (signal?.aborted) return Promise.reject(abortReason(signal));
       if (matches) return Promise.resolve(state);
@@ -52,6 +57,7 @@ export class Awaiter<T> {
     const resolver = new PromiseResolver<T>();
     const waiter = { predicate, hold, signal, resolver };
     waiters.add(waiter);
+
     if (signal) {
       const onAbort = () => {
         if (waiters.delete(waiter)) resolver.reject(abortReason(signal));
@@ -60,9 +66,9 @@ export class Awaiter<T> {
       const cleanup = () => signal.removeEventListener("abort", onAbort);
       void resolver.promise.then(cleanup, cleanup);
     }
+
     if (!hold) return resolver.promise;
 
-    // Registered before the hold: activation can synchronously publish a matching state.
     try {
       const release = entry.holdManually();
       void resolver.promise.then(release, release);
@@ -70,6 +76,7 @@ export class Awaiter<T> {
       waiters.delete(waiter);
       resolver.reject(error);
     }
+
     return resolver.promise;
   }
 
@@ -90,7 +97,6 @@ export class Awaiter<T> {
   }
 
   private _onDispose(): void {
-    this._disposed = true;
     if (!this._waiters) return;
     for (const waiter of this._waiters) {
       waiter.resolver.reject(new CacheEntryRemovedError("waitFor settled"));

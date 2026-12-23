@@ -65,6 +65,7 @@ pnpm run test:coverage [test-filter...]  # Run matching tests with coverage (def
 - Each module has its own `index.ts` barrel.
 - File naming: classes/types PascalCase (`Signal.ts`), factories/utilities camelCase (`createResource.ts`); type suffixes like `XDefinition`, `XInstance`.
 - Code and code comments in **English**.
+- No new rxjs in core.
 
 ## Testing
 

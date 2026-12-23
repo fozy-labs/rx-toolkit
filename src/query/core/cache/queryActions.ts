@@ -9,6 +9,7 @@ export const QueryActions = {
   loaded: "[rxt] Query loaded",
   invalidated: "[rxt] Query invalidated",
   error: "[rxt] Query error",
+  streamOpen: "[rxt] Stream open",
   streamEmit: "[rxt] Stream emit data",
   streamEmpty: "[rxt] Stream empty",
   streamError: "[rxt] Stream error",
