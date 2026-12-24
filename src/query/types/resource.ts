@@ -27,6 +27,7 @@ export interface IResource<TArgs, TData, TError = unknown> {
   invalidate(args: TArgsOrKeyed<TArgs>, opts?: TInvalidateOptions): void;
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate: true): IQueryCacheEntry<TArgs, TData>;
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): IQueryCacheEntry<TArgs, TData> | null;
+  getEntry$(args: TArgsOrVoid<TArgs>, doInitiate: true): ReadonlySignal<IQueryCacheEntry<TArgs, TData>>;
   getEntry$(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): ReadonlySignal<IQueryCacheEntry<TArgs, TData> | null>;
   getEntries(): IterableIterator<IQueryCacheEntry<TArgs, TData>>;
   createSwr(): IResourceSwr<TArgs, TData, TError>;
@@ -42,6 +43,8 @@ export interface IResource<TArgs, TData, TError = unknown> {
   fetch(args: TArgsOrKeyed<TArgs>, options?: TResourceFetchOptions): Promise<TData>;
   /** Fire-and-forget cache warm-up; creates the entry synchronously, never rejects. */
   prefetch(args: TArgsOrKeyed<TArgs>, options?: TResourcePrefetchOptions): Promise<void>;
+  /** Remove every entry of this resource, aborting the queries in flight. */
+  reset(): void;
 }
 
 // ==================== Fetch Options ====================

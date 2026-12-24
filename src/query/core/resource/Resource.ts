@@ -95,13 +95,9 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     }
   }
 
-  /**
-   * Synchronously return the cache entry for the given arguments.`.
-   */
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate: true): QueryCacheEntry<TArgs, TData>;
   getEntry(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): QueryCacheEntry<TArgs, TData> | null;
-  getEntry(args: TKeyed<TArgs>, doInitiate: true): QueryCacheEntry<TArgs, TData>;
-  getEntry(args: TArgsOrVoid<TArgs> | TKeyed<TArgs>, doInitiate = false): QueryCacheEntry<TArgs, TData> | null {
+  getEntry(args: TArgsOrVoid<TArgs>, doInitiate = false): QueryCacheEntry<TArgs, TData> | null {
     const keyed = this.toKeyed(args as TArgsOrKeyed<TArgs>);
 
     const entry = this._cache.get(keyed.key);
@@ -117,14 +113,10 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     return null;
   }
 
-  /**
-   * Reactive variant of {@link getEntry}.
-   */
   getEntry$(args: TArgsOrVoid<TArgs>, doInitiate: true): ReadonlySignal<QueryCacheEntry<TArgs, TData>>;
   getEntry$(args: TArgsOrVoid<TArgs>, doInitiate?: boolean): ReadonlySignal<QueryCacheEntry<TArgs, TData> | null>;
-  getEntry$(args: TKeyed<TArgs>, doInitiate?: boolean): ReadonlySignal<QueryCacheEntry<TArgs, TData> | null>;
   getEntry$(
-    args: TArgsOrVoid<TArgs> | TKeyed<TArgs>,
+    args: TArgsOrVoid<TArgs>,
     doInitiate = false,
   ): ReadonlySignal<QueryCacheEntry<TArgs, TData> | null> {
     const keyed = this.toKeyed(args as TArgsOrKeyed<TArgs>);
@@ -235,9 +227,6 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     return payload.data;
   }
 
-  /**
-   * Warm the cache for the given arguments without surfacing the result.
-   */
   prefetch(args: TArgsOrKeyed<TArgs>, options?: TResourcePrefetchOptions): Promise<void> {
     const settled = options?.force ? this.fetch(args, { inFlight: options.inFlight }) : this.ensure(args);
     return settled.then(
@@ -337,23 +326,21 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
       });
     };
 
-    entry = new QueryCacheEntry<TArgs, TData>(
-      {
-        queryFn: wrappedQueryFn,
-        retentionTime: this._entryRetentionTime(keyed),
-        keyedArgs: keyed,
-        devtoolsKeyPrefix: this._key,
-        mapError: wrappedMapError,
-        initialState,
-        invalidateInFlight: this._invalidateInFlight,
-        beforeDevtoolsPush: this._beforeDevtoolsPush,
-        onStreamPatch: this._allowStreamPatches ? undefined : this._warnStreamPatch,
-        onQueryStarted: this._onQueryStarted,
-        onComplete: () => {
-          if (this._cache.get(keyed.key) === entry) this._cache.delete(keyed.key);
-        },
+    entry = new QueryCacheEntry<TArgs, TData>({
+      queryFn: wrappedQueryFn,
+      retentionTime: this._entryRetentionTime(keyed),
+      keyedArgs: keyed,
+      devtoolsKeyPrefix: this._key,
+      mapError: wrappedMapError,
+      initialState,
+      invalidateInFlight: this._invalidateInFlight,
+      beforeDevtoolsPush: this._beforeDevtoolsPush,
+      onStreamPatch: this._allowStreamPatches ? undefined : this._warnStreamPatch,
+      onQueryStarted: this._onQueryStarted,
+      onComplete: () => {
+        if (this._cache.get(keyed.key) === entry) this._cache.delete(keyed.key);
       },
-    );
+    });
 
     return entry;
   }

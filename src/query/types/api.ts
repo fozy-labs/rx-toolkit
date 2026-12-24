@@ -30,9 +30,10 @@ export type TErrorContext = {
   | {
     source: "resource";
     /**
-     * Reserved for re-running this failed query. **Not implemented yet:**
-     * calling it throws. To re-query after an Error Boundary reset, call
-     * `resource.invalidate(args)` before resetting the boundary.
+     * Re-run this failed query, keeping the failure visible until the new run
+     * settles. Call it after the mapper has returned, e.g. from a "Retry"
+     * button: until the entry has stored the error, as well as once it has
+     * left the failed state, the call only logs a warning.
      */
     retry: (actionName?: string) => void;
   }

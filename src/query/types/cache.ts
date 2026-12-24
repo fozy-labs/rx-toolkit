@@ -26,6 +26,8 @@ export interface TWaitForOptions {
 export interface IQueryCacheEntry<TArgs, TData> {
   readonly keyedArgs: TKeyed<TArgs>;
   readonly value$: ReadonlySignal<TQueryEntryState<TArgs, TData>>;
+  /** Resolves once the entry is removed from the cache. Never rejects. */
+  readonly $completed: Promise<void>;
 
   peek(): TQueryEntryState<TArgs, TData>;
   /**

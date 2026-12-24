@@ -7,9 +7,10 @@ export type TKeyed<T> = { value: T; key: string; readonly [KEYED_BRAND]: true };
 
 export type TArgsOrKeyed<TArgs> = TArgs | TKeyed<TArgs>;
 
-export type TArgsOrVoid<TArgs> = TArgs extends void ? void : TArgsOrKeyed<TArgs>;
+/** `void` lets the call omit the arguments. Only it is conditional: `TKeyed` must not distribute over a union. */
+export type TArgsOrVoid<TArgs> = TArgsOrKeyed<TArgs> | (TArgs extends void ? void : never);
 
-export type TArgsOrVoidOrSkip<TArgs> = TArgs extends void ? void | typeof SKIP : TArgsOrKeyed<TArgs> | typeof SKIP;
+export type TArgsOrVoidOrSkip<TArgs> = TArgsOrVoid<TArgs> | typeof SKIP;
 
 // ==================== Query Entry State ====================
 

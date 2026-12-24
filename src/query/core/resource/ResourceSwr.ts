@@ -24,20 +24,16 @@ import type {
 } from "@/query/types";
 import type { ReadonlySignal } from "@/signals";
 
-// ==================== ResourceSwr ====================
-
 interface Tracking<TArgs, TData> {
   keyed: TKeyed<TArgs>;
   current$: ReadonlySignal<QueryCacheEntry<TArgs, TData> | null>;
 }
 
-/** Lazy `placeholderData` result, memoized per args key. */
 interface PlaceholderMemo<TData> {
   key: string;
   result: { data: TData } | null;
 }
 
-/** The loading flags of every settled (non-pending) row. */
 const SETTLED_FLAGS = {
   isPending: false,
   isInitialLoading: false,
@@ -45,61 +41,6 @@ const SETTLED_FLAGS = {
   isInvalidating: false,
 } as const;
 
-/**
- * Whether the entry behind `entry$` holds data worth keeping as SWR fallback.
- *
- * Asks the entry's state, not `data`: `TData` may itself be `null`, and an
- * entry that successfully loaded `null` has data to fall back on like any other.
- *
- * Non-reactive at both levels, and `peek()` rather than `state$.peek()`: the
- * latter subscribes and unsubscribes the entry's shared stream, which would
- * count as an `active → retention` transition.
- */
-function hasSettledData<TArgs, TData>(entry$: ReadonlySignal<QueryCacheEntry<TArgs, TData> | null>): boolean {
-  const state = entry$.peek()?.peek();
-  return state !== undefined && isDataState(state);
-}
-
-/**
- * The Suspense rule: a state is settled once there is something to render
- * (`hasData` — current, placeholder or previous data) or the query failed with
- * nothing to show. Only rows 1, 2 and 10 are unsettled: a switching or
- * invalidating load is `pending`, but it has data and must not re-suspend.
- */
-function isRenderable(state: TResourceSwrState<unknown, unknown, unknown>): boolean {
-  return state.hasData || state.status === "error";
-}
-
-/**
- * How long {@link ResourceSwr.whenSettled} keeps the entry after a settle on
- * data or a failure. React commits the render it wakes within a few hundred
- * ms (its fallback throttle is 300 ms), may replay a render that threw, and
- * gives no sign of a render it discards, so this bounds all of them: a
- * committed render holds the entry well within it, while a throwing or
- * discarded one leaves it to the policy once it runs out.
- */
-const SETTLED_KEEP_MS = 5_000;
-
-/** The `waitForDone` rule: no query is in flight — `idle`, `success` or `error`. */
-function isDone(state: TResourceSwrState<unknown, unknown, unknown>): boolean {
-  return !state.isPending;
-}
-
-/**
- * Reactive observer for a {@link Resource} with SWR behaviour.
- *
- * The SWR tracks a single cache entry at a time, deriving a flat
- * {@link TResourceSwrState} signal — one of the fourteen rows of the state
- * matrix. `status` says only whether a query is in flight and how the last one
- * settled; what is on screen meanwhile is told by `dataSource`, which the
- * SWR (not the cache entry) owns: when the arguments change via
- * {@link ResourceSwr.switch}, the previous entry's data is preserved as
- * stale fallback (SWR), and the resource's `placeholderData` option can put
- * synthesized data in front of it.
- *
- * @template TArgs - Query argument type.
- * @template TData - Query return data type.
- */
 export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr<TArgs, TData, TError> {
   private readonly _resource;
 
@@ -109,21 +50,11 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     isDisabled: true,
   });
 
-  /**
-   * @internal {@link state$} without the revalidation a hold starts: the
-   * entry as it is. The server renders this — nothing there ever holds —
-   * so a hydration render must render it too, or it would not match.
-   */
   readonly _serverState$ = Signal.compute<TResourceSwrState<TArgs, TData, TError>>(
     () => this._deriveState(false),
     { isDisabled: true },
   );
 
-  /**
-   * Subscribers of {@link state$}. Counted through a source the derivation
-   * reads: a subscribed `state$` subscribes to it like to any dependency, a
-   * cold read only peeks it.
-   */
   private _observers = 0;
   private readonly _observed$ = SourceSignal.create<void>(() => {
     this._observers += 1;
@@ -136,9 +67,7 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
   private _placeholder: PlaceholderMemo<TData> | null = null;
   private _isStarted = false;
   private _isMarked = false;
-  /** The pending release of the bridging hold {@link _initiate} took, if any. */
   private _bridgeRelease: (() => void) | null = null;
-  /** The pending {@link whenSettled} promise of each mode, for one loading phase. */
   private readonly _whenSettled: { renderable: Promise<void> | null; done: Promise<void> | null } = {
     renderable: null,
     done: null,
@@ -152,15 +81,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     return this._tracking$.peek()?.keyed.value ?? null;
   }
 
-  // ==================== Public API (IResourceSwr) ====================
-
-  /**
-   * Start observing with the args previously supplied to
-   * {@link ResourceSwr.switch}, and trigger the query for them. A no-op
-   * beyond flipping the started flag when no args have been set yet (or after
-   * `SKIP`); the query then starts from the next
-   * {@link ResourceSwr.switch}.
-   */
   start(): void {
     this._isStarted = true;
 
@@ -173,17 +93,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     this._initiate(tracking.keyed);
   }
 
-  /**
-   * Engage the SWR on the given args. Before {@link start} this only
-   * records them; once the SWR is started, changing the args also triggers
-   * the query for them. `SKIP` disengages the SWR: it clears the
-   * observation and drops back to `idle` (row 1).
-   *
-   * `options.markPending` (default `false`) makes an unstarted SWR report
-   * `pending` rather than `idle` while no cache entry exists yet: the React
-   * hooks create an SWR during render but only start it in a layout effect,
-   * and marking hides that gap.
-   */
   switch(args: TArgsOrVoidOrSkip<TArgs>, options?: TSwrSwitchOptions): void {
     this._isMarked = options?.markPending ?? false;
     const tracking = this._tracking$.peek();
@@ -228,19 +137,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     });
   }
 
-  /**
-   * Take over `source`'s data as this SWR's stale fallback, exactly as
-   * {@link ResourceSwr.switch} would keep the previous entry when the args
-   * change on a single SWR: `source`'s current entry if it holds settled
-   * data, else whatever `source` itself was falling back on.
-   *
-   * For consumers that *replace* the SWR instead of mutating it — the
-   * React hooks create one SWR per args so render stays pure, and hand the
-   * stale data over from the last committed SWR to its successor.
-   *
-   * The placeholder memo is not carried over: it belongs to the SWR that
-   * computed it, and the successor recomputes it from the adopted fallback.
-   */
   adoptPrevious(source: IResourceSwr<TArgs, TData, TError>): void {
     if (!(source instanceof ResourceSwr)) return;
 
@@ -249,21 +145,10 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     this._previous$ = tracking && hasSettledData(tracking.current$) ? tracking.current$ : source._previous$;
   }
 
-  /**
-   * Re-run the failed query keeping the failure on screen: rows 7 → 10,
-   * 8 → 11, 9 → 12, 13 → 14. Outside those edges the cache entry logs a
-   * warning and does nothing.
-   */
   retry = () => {
     this._tracking$.peek()?.current$.peek()?.retry();
   };
 
-  /**
-   * Re-query the current args and clear the failure: rows 5 → 6, 8 → 4,
-   * 9 → 6, 13 → 3. On a run in flight, `opts.inFlight` — else the resource's
-   * `invalidateInFlight` — decides whether it is cancelled, trailed or
-   * joined. On row 7 it is a warning and a no-op.
-   */
   invalidate = (opts?: TInvalidateOptions) => {
     const state = this.state$.peek();
 
@@ -275,7 +160,7 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     // `retry()` is the edge the matrix draws out of it.
     if (state.status === "error" && state.dataSource === "none") {
       console.warn(
-        "[ResourceSwr] invalidate() called with nothing on screen to re-validate: "
+        "[rxt] invalidate() called with nothing on screen to re-validate: "
         + "use retry() to re-run the failed query.",
       );
       return;
@@ -284,32 +169,10 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     this._tracking$.peek()?.current$.peek()?.invalidate(opts);
   };
 
-  /**
-   * @internal Delay eviction of the tracked entry after a settle, without
-   * holding it. Shared by {@link whenSettled} and `useSuspenseResources`.
-   */
   _keepSettled = (): void => {
     this._tracking$.peek()?.current$.peek()?._keepFor(SETTLED_KEEP_MS);
   };
 
-  /**
-   * Promise resolving once the SWR has something to render, or with
-   * `waitForDone` once no query is in flight (see
-   * {@link IResourceSwr.whenSettled}).
-   *
-   * Consumed by `useSuspenseResource`: a suspended render aborts its effects,
-   * so this wait holds the entry until the query settles. It never rejects;
-   * the actual error is read from the derived state on the next render and
-   * goes to the React Error Boundary.
-   *
-   * The instance is cached for the duration of one loading phase so repeated
-   * renders throw the same promise (a fresh promise every render would loop),
-   * and cleared on settle so a later argument change can suspend again. Each
-   * mode has its own instance.
-   *
-   * The wait holds the entry while pending. Resolving with data or a
-   * failure defers eviction for 5 s, including when already renderable.
-   */
   whenSettled(options?: TSwrWhenSettledOptions): Promise<void> {
     const mode = options?.waitForDone ? "done" : "renderable";
     const isReady = mode === "done" ? isDone : isRenderable;
@@ -392,18 +255,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     return this._deriveNotIdleState(tracking.keyed, onHold ? entry._stateOnHold(entryState) : entryState);
   }
 
-  /**
-   * Create the entry behind `keyed` — or find the existing one — for the
-   * started SWR. A brand-new entry gets a bridging hold, released on the
-   * next macrotask: an entry nobody ever held never arms its retention timer,
-   * so an unobserved SWR would otherwise leave entries that never expire.
-   * The release is a macrotask rather than synchronous so the subscription a
-   * committed render is about to make — the React hooks' layout-effect
-   * `start()` precedes the passive-effect subscription, and React posts that
-   * task before this timer — still finds the entry alive even under
-   * `retentionTime: 0`. One bridge at a time: initiating another entry
-   * releases the previous one, as does `switch(SKIP)`.
-   */
   private _initiate(keyed: TKeyed<TArgs>): void {
     const existed = this._resource.getEntryByKey(keyed.key) !== null;
     const entry = this._resource.getEntry(keyed, true);

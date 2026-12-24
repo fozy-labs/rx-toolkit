@@ -323,7 +323,7 @@ export class SubmitController {
           ? SUCCESS
           : { status: "error", error: result.error },
     );
-    return this._flight(settled, [hold, removal], request);
+    return this._flight(settled, hold, request);
   }
 
   /**
@@ -336,7 +336,6 @@ export class SubmitController {
     clutch.retry();
     if (entry.peek().status !== "pending") {
       hold.unsubscribe();
-      removal.unsubscribe();
       return null;
     }
     this._track(clutch, request.entryKey);
@@ -348,14 +347,12 @@ export class SubmitController {
             ? SUCCESS
             : { status: "error", error: state.error },
     );
-    return this._flight(settled, [hold, removal], request);
+    return this._flight(settled, hold, request);
   }
 
-  private _flight(settled: Promise<Settled>, holds: Unsubscribable[], request: Request): Flight {
+  private _flight(settled: Promise<Settled>, hold: Unsubscribable, request: Request): Flight {
     return {
-      settled: settled.finally(() => {
-        for (const hold of holds) hold.unsubscribe();
-      }),
+      settled: settled.finally(() => hold.unsubscribe()),
       request,
       generation: this._root.scope.bases.generation,
       configError: noConfigError,
@@ -444,18 +441,12 @@ export class SubmitController {
 // ==================== Functions ====================
 
 /** Watches an entry's lifecycle: `removed` once it completes. */
-function watchRemoval(entry: IQueryCacheEntry<unknown, unknown> | null) {
-  let removed = false;
-  const mark = () => {
-    removed = true;
-  };
-  const subscription = entry?.completed$.subscribe({ next: mark, complete: mark });
-  return {
-    get removed() {
-      return removed;
-    },
-    unsubscribe: () => subscription?.unsubscribe(),
-  };
+function watchRemoval(entry: IQueryCacheEntry<unknown, unknown> | null): { readonly removed: boolean } {
+  const watch = { removed: false };
+  void entry?.$completed.then(() => {
+    watch.removed = true;
+  });
+  return watch;
 }
 
 function sameRequest(a: Request, b: Request): boolean {

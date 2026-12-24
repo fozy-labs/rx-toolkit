@@ -46,7 +46,7 @@ function composeMapError(userMapError: TMapError | undefined): TMapError {
       return userMapError(error, ctx);
     } catch (mapErrorFailure) {
       console.error(
-        "[rx-toolkit] mapError threw while normalizing an error; falling back to the original error.",
+        "[rxt] mapError threw while normalizing an error; falling back to the original error.",
         mapErrorFailure,
       );
       return error;
@@ -128,7 +128,7 @@ export class Api implements IApi {
         if (!(name in this)) continue;
         const owner = addedBy.get(name);
         throw new Error(
-          `[rx-toolkit] Plugin "${plugin.name}" cannot add "${name}" to the api: ${
+          `[rxt] Plugin "${plugin.name}" cannot add "${name}" to the api: ${
             owner ? `plugin "${owner}" already added it.` : "the api already has it."}`,
         );
       }
