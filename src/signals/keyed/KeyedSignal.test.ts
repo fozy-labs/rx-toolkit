@@ -306,6 +306,23 @@ describe("unstable_KeyedSignal", () => {
     });
 
     describe("dormant computed correctness", () => {
+        it("a computed read before its absent key's node was reaped wakes its later observer", async () => {
+            const k = unstable_KeyedSignal.state<number>();
+            const c = Signal.compute(() => k.get$("a"));
+            expect(c.peek()).toBeUndefined();
+            await flushMicrotasks();
+
+            const seen: (number | undefined)[] = [];
+            const eff = Signal.effect(() => {
+                seen.push(c());
+            });
+            k.set("a", 1);
+            expect(seen).toEqual([undefined, 1]);
+
+            eff.unsubscribe();
+            k.dispose();
+        });
+
         it("a computed reflects changes made while unobserved, even across a reap", async () => {
             const k = unstable_KeyedSignal.state<number>();
             k.set("a", 1);

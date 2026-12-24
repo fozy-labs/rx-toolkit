@@ -34,7 +34,7 @@ export const NOTIFIED_WHILE_RUNNING = 1 << 6;
 const FOREIGN_WHILE_RUNNING = 1 << 12;
 /** A producer has observers: its lifecycle hook ran. */
 export const OBSERVED = 1 << 7;
-/** A computed that just became observed: computes afresh instead of trusting its cached state. */
+/** A computed whose cached state cannot be trusted (it followed from a cycle, or the node is disposed): computes afresh. */
 export const RETRY = 1 << 8;
 /** A computed holds a value (it may hold an error on top of an older value). */
 export const HAS_VALUE = 1 << 9;
@@ -42,6 +42,8 @@ export const HAS_VALUE = 1 << 9;
 export const REPORTS_STATE = 1 << 10;
 /** A receiver whose upstream completed: its `.obs` subscribers complete after its last value. */
 export const COMPLETED = 1 << 11;
+/** A computed that just became observed: its next read checks its sources and retries an error. */
+const NEWLY_OBSERVED = 1 << 13;
 
 /** What a node gives `.obs` now: nothing (a receiver that has not emitted), a value or an error. */
 export const DELIVER_NOTHING = 0;
@@ -52,6 +54,8 @@ export const DELIVER_ERROR = 2;
 export const KIND_SOURCE = 0;
 export const KIND_COMPUTED = 1;
 export const KIND_RECEIVER = 2;
+/** A source its owner may replace with a new node while nobody observes it (see LiveSourceNode). */
+export const KIND_LIVE_SOURCE = 3;
 
 /**
  * Generations of reactions in one flush before writes are refused. A reaction
@@ -363,6 +367,18 @@ function needsToRecompute(target: Consumer): boolean {
     if (source._version !== link._version || !source._refresh() || source._version !== link._version) {
       return true;
     }
+  }
+  return false;
+}
+
+/**
+ * Whether a source of `target` may have been replaced while it was unobserved:
+ * the link then leads to a node nobody writes, and only a new computation
+ * links the current one.
+ */
+function readsLiveSource(target: Consumer): boolean {
+  for (let link = target._sources; link !== undefined; link = link._nextSource) {
+    if (link._source._kind === KIND_LIVE_SOURCE) return true;
   }
   return false;
 }
@@ -1031,7 +1047,11 @@ export class ComputedNode<T> extends Producer implements Evaluator, ObsSource<T>
    */
   private _readInBatch(): T {
     const flags = this._flags;
-    if ((flags & (OUTDATED | TRACKING | RETRY)) !== (OUTDATED | TRACKING) || flushing || draining) {
+    if (
+      (flags & (OUTDATED | TRACKING | RETRY | NEWLY_OBSERVED)) !== (OUTDATED | TRACKING)
+      || flushing
+      || draining
+    ) {
       if ((flags & TRACKING) === 0 && !flushing && !draining) {
         // Still valid: nothing was written since it computed (an error or
         // a RETRY mark is recomputed, as a real read would retry it).
@@ -1105,21 +1125,27 @@ export class ComputedNode<T> extends Producer implements Evaluator, ObsSource<T>
       this._flags = flags;
       return false;
     }
-    // The first observer computes afresh (a computeFn may read state outside
-    // the graph); an error is kept only while observed.
+    // An error is kept only while observed: a cold read and the first observer retry it.
     const retry
       = (flags & (RETRY | HAS_ERROR)) !== 0
-        && ((flags & RETRY) !== 0 || (flags & (HAS_ERROR | TRACKING)) === HAS_ERROR);
-    if (!retry && this._globalVersion === globalVersion) {
+        && ((flags & RETRY) !== 0 || (flags & (TRACKING | NEWLY_OBSERVED)) !== TRACKING);
+    // The first observer checks the sources even if nothing was written: they
+    // became observed with this node and may have to link their own anew.
+    const newlyObserved = (flags & NEWLY_OBSERVED) !== 0;
+    if (!retry && !newlyObserved && this._globalVersion === globalVersion) {
       this._flags = flags & ~OUTDATED;
       return true;
     }
-    this._flags = (flags & ~(OUTDATED | RETRY)) | RUNNING;
+    this._flags = (flags & ~(OUTDATED | RETRY | NEWLY_OBSERVED)) | RUNNING;
     this._globalVersion = globalVersion;
     runningDepth++;
     const hits = cycleHits;
     try {
-      if (retry || this._version === 0 || needsToRecompute(this)) this._recompute(retry);
+      if (retry || this._version === 0 || needsToRecompute(this) || (newlyObserved && readsLiveSource(this))) {
+        this._recompute(retry || newlyObserved);
+      } else if (newlyObserved && (flags & REPORTS_STATE) !== 0) {
+        this._onNewState();
+      }
     } finally {
       runningDepth--;
       this._flags &= ~RUNNING;
@@ -1220,7 +1246,7 @@ export class ComputedNode<T> extends Producer implements Evaluator, ObsSource<T>
   override _onObserved(): void {
     // A disposed computed stays cold: its dependents are never woken through it.
     if ((this._flags & DISPOSED) !== 0) return;
-    this._flags |= OUTDATED | TRACKING | RETRY;
+    this._flags |= OUTDATED | TRACKING | NEWLY_OBSERVED;
     for (let link = this._sources; link !== undefined; link = link._nextSource) {
       link._source._subscribe(link);
       if ((this._flags & TRACKING) === 0) return;
@@ -1229,7 +1255,7 @@ export class ComputedNode<T> extends Producer implements Evaluator, ObsSource<T>
 
   override _onUnobserved(): void {
     if ((this._flags & TRACKING) === 0) return;
-    this._flags &= ~TRACKING;
+    this._flags &= ~(TRACKING | NEWLY_OBSERVED);
     for (let link = this._sources; link !== undefined; link = link._nextSource) {
       link._source._unsubscribe(link);
       if ((this._flags & TRACKING) !== 0) return;

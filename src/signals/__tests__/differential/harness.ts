@@ -9,20 +9,20 @@ import { Batcher, Signal } from "@/index";
 // Engine adapters
 // ---------------------------------------------------------------------------
 
-interface NodeHandle {
+interface NodeHandle<T = number> {
     /** Tracked read. */
-    read(): number;
-    peek(): number;
+    read(): T;
+    peek(): T;
 }
 
 interface StateHandle extends NodeHandle {
     set(value: number): void;
 }
 
-interface Engine {
+export interface Engine {
     readonly name: string;
     state(value: number): StateHandle;
-    computed(fn: () => number): NodeHandle;
+    computed<T>(fn: () => T): NodeHandle<T>;
     effect(fn: () => void): () => void;
     batch(fn: () => void): void;
     /**
@@ -30,7 +30,7 @@ interface Engine {
      * effect over the computed for preact (the reference `.obs` semantics:
      * the current value on subscribe, then one value per settled change).
      */
-    observe(node: NodeHandle, cb: (value: number) => void): () => void;
+    observe<T>(node: NodeHandle<T>, cb: (value: T) => void): () => void;
 }
 
 const OBS = Symbol("obs");
@@ -52,10 +52,8 @@ export const rxToolkit: Engine = {
     batch(fn) {
         Batcher.run(fn);
     },
-    observe(node, cb) {
-        const obs = (node as unknown as { [OBS]: { subscribe(cb: (v: number) => void): { unsubscribe(): void } } })[
-            OBS
-        ];
+    observe<T>(node: NodeHandle<T>, cb: (value: T) => void) {
+        const obs = (node as unknown as { [OBS]: { subscribe(cb: (v: T) => void): { unsubscribe(): void } } })[OBS];
         const sub = obs.subscribe(cb);
         return () => sub.unsubscribe();
     },

@@ -1,4 +1,4 @@
-import { addDependency, assertWriteAllowed, bumpVersion, Producer, writeProducer } from "./core";
+import { addDependency, assertWriteAllowed, bumpVersion, KIND_LIVE_SOURCE, Producer, writeProducer } from "./core";
 
 /**
  * A per-part source of a larger value (a key of a keyed collection, a path of
@@ -48,3 +48,4 @@ export class LiveSourceNode<V> extends Producer {
     this._onIdle();
   }
 }
+Object.defineProperty(LiveSourceNode.prototype, "_kind", { value: KIND_LIVE_SOURCE, writable: true });

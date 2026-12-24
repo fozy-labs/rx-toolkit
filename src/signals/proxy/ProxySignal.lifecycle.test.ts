@@ -400,6 +400,22 @@ describe("unstable_ProxySignal lifecycle", () => {
             eff.unsubscribe();
         });
 
+        it("an update reaches an effect through a nested computed after the path node was dropped", async () => {
+            const s$ = ProxySignal.state({ a: { b: 1 } });
+            const inner = Signal.compute(() => s$.root.a.b());
+            const outer = Signal.compute(() => inner() * 10);
+            expect(outer.peek()).toBe(10);
+            await flushMicrotasks();
+
+            const seen: number[] = [];
+            const eff = Signal.effect(() => {
+                seen.push(outer());
+            });
+            s$.mutate((d) => void (d.a.b = 2));
+            expect(seen).toEqual([10, 20]);
+            eff.unsubscribe();
+        });
+
         it("a computed over Object.keys whose path was dropped wakes its later observer", async () => {
             const s$ = ProxySignal.state<{ a: Record<string, number> }>({ a: { x: 1 } });
             const c = Signal.compute(() => Object.keys(s$.root.a).join());

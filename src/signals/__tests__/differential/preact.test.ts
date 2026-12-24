@@ -16,9 +16,42 @@
 //
 // A failure names the seed, the first diverging observer and the whole graph;
 // `expectSameAsPreact(options, seed, 1)` replays one seed.
-import { expectSameAsPreact } from "./harness";
+import { expectSameAsPreact, preactReference, rxToolkit } from "./harness";
+
+import type { Engine } from "./harness";
 
 const SEEDS = 400;
+
+describe("differential: the first observer of a computed that was already read", () => {
+    // The graphs below compare numbers, so an extra run that returns an equal
+    // value is invisible there: this compares the runs and the reference.
+    function observeAfterRead(engine: Engine, observer: "effect" | "observe") {
+        const source = engine.state(1);
+        let runs = 0;
+        const c = engine.computed(() => {
+            runs++;
+            return { value: source.read() };
+        });
+
+        const cold = c.peek();
+        const seen: { value: number }[] = [];
+        const stop =
+            observer === "effect"
+                ? engine.effect(() => void seen.push(c.read()))
+                : engine.observe(c, (value) => void seen.push(value));
+        const afterObserving = { runs, sameReference: seen[0] === cold && c.peek() === cold };
+
+        source.set(2);
+        const afterWrite = { runs, seen: seen.map(({ value }) => value) };
+        stop();
+
+        return { afterObserving, afterWrite };
+    }
+
+    it.each(["effect", "observe"] as const)("keeps the value if no source changed (%s)", (observer) => {
+        expect(observeAfterRead(rxToolkit, observer)).toEqual(observeAfterRead(preactReference, observer));
+    });
+});
 
 describe("differential: rx-toolkit vs @preact/signals-core on random graphs", () => {
     describe("static dependencies", () => {
