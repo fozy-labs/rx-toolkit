@@ -1,5 +1,4 @@
 import { assertUnreachable, PromiseResolver, shallowEqual } from "@/common/utils";
-import { Batcher } from "@/signals";
 import { untracked } from "@/signals/base/untracked";
 
 import { abortReason } from "../../lib/abortReason";
@@ -67,6 +66,7 @@ export class QueryCacheEntry<TArgs, TData>
       },
       onMelting: options.onMelting,
       onComplete: options.onComplete,
+      onUnhandledError: options.onUnhandledError,
     });
 
     this.keyedArgs = keyedArgs;
@@ -204,7 +204,7 @@ export class QueryCacheEntry<TArgs, TData>
   /** The old run is aborted once the record no longer refers to it, before subscribers are notified. */
   private _replaceRun(next: TQueryRecord<TData>, actionName?: string): void {
     const { abortController } = this._peek();
-    Batcher.run(() => {
+    this.batch(() => {
       this.set(next, actionName);
       abortController?.abort();
     });
@@ -257,13 +257,10 @@ export class QueryCacheEntry<TArgs, TData>
     };
     signal.addEventListener("abort", () => settle({ type: "error", error: abortReason(signal) }, false), { once: true });
 
-    try {
-      this._replaceRun(enter({ inFlight: first.promise, abortController, isStream: false }), actionName);
-    } finally {
-      // A throwing subscriber must not leave a published run without its producer; one can also cancel it.
-      if (this._recordOf(abortController)) {
-        this._callQueryFn(abortController, settle, () => this._fireOnQueryStarted(first.promise, all.promise));
-      }
+    this._replaceRun(enter({ inFlight: first.promise, abortController, isStream: false }), actionName);
+    // A subscriber can cancel the run it has just been told about.
+    if (this._recordOf(abortController)) {
+      this._callQueryFn(abortController, settle, () => this._fireOnQueryStarted(first.promise, all.promise));
     }
   }
 
@@ -364,10 +361,10 @@ export class QueryCacheEntry<TArgs, TData>
         abortController.abort();
         return;
       }
-      Batcher.run(() => {
+      this.batch(() => {
         this.set(next, actionName);
         isCommitted = true;
-        // Settle after the write, before a trailing run or the flush can throw.
+        // Settle after the write, before a trailing run can throw.
         settle(event, next.inFlight !== null);
         // A live stream carries a trailing refresh until it closes.
         if (next.inFlight ? violated : next.isStale) this.invalidate();

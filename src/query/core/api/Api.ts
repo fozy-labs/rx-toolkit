@@ -1,6 +1,7 @@
 import { MAX_TIMEOUT_DELAY } from "@/common/utils";
 import { browserEnvironmentDriver } from "@/query/lib/browserEnvironmentDriver";
 import { stableStringify } from "@/query/lib/stableStringify";
+import { untracked } from "@/signals/base/untracked";
 
 import { Command } from "../command/Command";
 import { ProjectionRuntime } from "../projection-resource/ProjectionRuntime";
@@ -25,18 +26,38 @@ import type {
   TCreateApiOptions,
   TInvalidateOnOptions,
   TMapError,
+  TOnUnhandledError,
   TProjectionResourceOptions,
   TResourceOptions,
 } from "@/query/types";
 
 /**
+ * Wrap the consumer's `onUnhandledError` so that it never throws: it is called
+ * where an error has no caller, in the middle of cache transitions.
+ */
+function composeOnUnhandledError(userHandler: TOnUnhandledError | undefined): TOnUnhandledError | undefined {
+  if (!userHandler) return undefined;
+
+  return (error, ctx) => {
+    try {
+      untracked(() => userHandler(error, ctx));
+    } catch (handlerFailure) {
+      console.error("[rxt] onUnhandledError threw", handlerFailure, "while handling", error);
+    }
+  };
+}
+
+/**
  * Wrap the consumer's `mapError` into an always-safe normalizer.
  *
  * - No consumer mapper → identity (`TError` stays `unknown`, behavior unchanged).
- * - A throwing mapper must never break the state machine: the throw is logged and
+ * - A throwing mapper must never break the state machine: the throw is reported and
  *   the original (raw) error is used instead, so a failure state is always reached.
  */
-function composeMapError(userMapError: TMapError | undefined): TMapError {
+function composeMapError(
+  userMapError: TMapError | undefined,
+  onUnhandledError: TOnUnhandledError | undefined,
+): TMapError {
   if (!userMapError) {
     return (error) => error;
   }
@@ -45,10 +66,15 @@ function composeMapError(userMapError: TMapError | undefined): TMapError {
     try {
       return userMapError(error, ctx);
     } catch (mapErrorFailure) {
-      console.error(
-        "[rxt] mapError threw while normalizing an error; falling back to the original error.",
-        mapErrorFailure,
-      );
+      if (onUnhandledError) {
+        const { source, args, entryKey, key } = ctx;
+        onUnhandledError(mapErrorFailure, { origin: "mapError", source, args, entryKey, key });
+      } else {
+        console.error(
+          "[rxt] mapError threw while normalizing an error; falling back to the original error.",
+          mapErrorFailure,
+        );
+      }
       return error;
     }
   };
@@ -79,6 +105,7 @@ export class Api implements IApi {
   private readonly apiOnCacheEntryAdded: TCreateApiOptions["onCacheEntryAdded"];
   private readonly apiOnQueryStarted: TCreateApiOptions["onQueryStarted"];
   private readonly apiMapError: TMapError;
+  private readonly apiOnUnhandledError: TOnUnhandledError | undefined;
   private readonly environment: EnvironmentMonitor;
   private readonly apiInvalidateOn: TCreateApiOptions["invalidateOn"];
 
@@ -95,7 +122,8 @@ export class Api implements IApi {
     });
     this.apiOnCacheEntryAdded = options?.onCacheEntryAdded;
     this.apiOnQueryStarted = options?.onQueryStarted;
-    this.apiMapError = composeMapError(options?.mapError);
+    this.apiOnUnhandledError = composeOnUnhandledError(options?.onUnhandledError);
+    this.apiMapError = composeMapError(options?.mapError, this.apiOnUnhandledError);
     this.apiInvalidateOn = options?.invalidateOn;
     const environmentDriver: IEnvironmentDriver | null
       = options?.environmentDriver === undefined ? browserEnvironmentDriver() : options.environmentDriver;
@@ -195,6 +223,7 @@ export class Api implements IApi {
       retentionTime: effectiveRetentionTime,
       serializeArgs: effectiveSerializeArgs,
       mapError: this.apiMapError,
+      onUnhandledError: this.apiOnUnhandledError,
       onCacheEntryAdded: mergedOnCacheEntryAdded,
       onQueryStarted: mergedOnQueryStarted,
       placeholderData: opts.placeholderData,
@@ -299,6 +328,7 @@ export class Api implements IApi {
       generateRequestId: opts.generateRequestId,
       key: effectiveKey,
       mapError: this.apiMapError,
+      onUnhandledError: this.apiOnUnhandledError,
       links: normalizeLinks(opts.links),
       retentionTime: effectiveRetentionTime,
       onCacheEntryAdded: mergedOnCacheEntryAdded,

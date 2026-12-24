@@ -397,7 +397,7 @@ export function useResourcesStore(input: unknown, hookName: string, allowSkip: b
     store.start();
   }, [store]);
 
-  const states = useSignalWithServerSnapshot(store.state$, store.serverState$);
+  const states = useSignalWithServerSnapshot(store.state$);
   const state = React.useMemo(() => store.buildState(states), [store, states]);
 
   return { store, states, state };

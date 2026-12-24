@@ -131,11 +131,13 @@ describe("QueryCacheEntry activation", () => {
 
   it("still runs a published request when a subscriber throws", async () => {
     const failure = new Error("effect");
-    const { entry, requests } = promises({ initialState: snapshot });
+    const onUnhandledError = vi.fn();
+    const { entry, requests } = promises({ initialState: snapshot, onUnhandledError });
     const effect = Signal.effect(() => {
       if (entry.value$().status === "invalidating") throw failure;
     });
-    expect(() => entry.invalidate()).toThrow(failure);
+    expect(() => entry.invalidate()).not.toThrow();
+    expect(onUnhandledError.mock.calls).toEqual([[failure, "subscriber"]]);
     requests[0].resolve(20);
     await flushMicrotasks();
     expect(entry.peek()).toMatchObject({ status: "success", data: 20 });
@@ -520,11 +522,12 @@ describe("QueryCacheEntry outcomes", () => {
   });
 
   it.each(["success", "error"])("settles all milestones on %s even if an effect throws", async (status) => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onUnhandledError = vi.fn();
     const raw = new Error("producer");
     const reaction = new Error("effect");
     const settled = vi.fn();
     const { entry, requests } = promises({
+      onUnhandledError,
       mapError: () => "mapped",
       onQueryStarted: (_, run) => milestones(run).then(settled),
     });
@@ -543,7 +546,7 @@ describe("QueryCacheEntry outcomes", () => {
         { status: "fulfilled", value: 42 },
       ] : Array(3).fill({ status: "rejected", reason: raw }));
       expect(tracker.unhandled).toEqual([]);
-      expect(report).toHaveBeenCalledWith(expect.any(String), reaction);
+      expect(onUnhandledError.mock.calls).toEqual([[reaction, "subscriber"]]);
     } finally {
       tracker.stop();
       effect.unsubscribe();
@@ -636,10 +639,10 @@ describe("QueryCacheEntry outcomes", () => {
   });
 
   it("keeps a stream open after an effect throws on the first emission", async () => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onUnhandledError = vi.fn();
     const reaction = new Error("effect");
     let run!: Run;
-    const { entry, sources } = streams({ onQueryStarted: (_, ctx) => { run = ctx; } });
+    const { entry, sources } = streams({ onUnhandledError, onQueryStarted: (_, ctx) => { run = ctx; } });
     const effect = Signal.effect(() => {
       if (entry.value$().data === 1) throw reaction;
     });
@@ -651,7 +654,7 @@ describe("QueryCacheEntry outcomes", () => {
       await expect(byNextTurn(run.$queryStream.allReceived)).resolves.toBe(2);
       expect(entry.peek()).toMatchObject({ status: "success", data: 2 });
       expect(runOf(entry).inFlight).toBeNull();
-      expect(report).toHaveBeenCalledWith(expect.any(String), reaction);
+      expect(onUnhandledError.mock.calls).toEqual([[reaction, "subscriber"]]);
     } finally {
       effect.unsubscribe();
     }

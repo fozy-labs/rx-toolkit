@@ -1,4 +1,4 @@
-import type { TLifecycleHookOption, TMapError } from "./api";
+import type { TLifecycleHookOption, TMapError, TOnUnhandledError } from "./api";
 import type { IQueryCacheEntry, TCacheEntryAddedContext, TQueryStartedContext } from "./cache";
 import type { TArgsOrKeyed, TInvalidateOptions, TQueryEntryState, TRetentionTime } from "./common";
 import type { IResource, TBoundResource } from "./resource";
@@ -232,6 +232,8 @@ export interface ICommandConfig<TArgs, TData> {
    * defaults to identity if constructed directly. See {@link TMapError}.
    */
   mapError?: TMapError;
+  /** See {@link TCreateApiOptions.onUnhandledError}. Must not throw; the Api supplies a safe wrapper. */
+  onUnhandledError?: TOnUnhandledError;
   /** Link descriptors that bind this command to related resources. */
   links: TLinkConfig<TArgs, TData, any, any>[];
   /**

@@ -1,4 +1,5 @@
 import { PromiseResolver } from "@/common/utils";
+import { Batcher } from "@/signals";
 import { ComputedNode, DISPOSED } from "@/signals/base/core";
 import { untracked } from "@/signals/base/untracked";
 import { StateNode } from "@/signals/signals/State";
@@ -6,6 +7,7 @@ import { StateNode } from "@/signals/signals/State";
 import { Awaiter } from "./Awaiter";
 import { Retainer } from "./Retainer";
 
+import type { TOnEntryError } from "./types";
 import type { TWaitForOptions } from "@/query/types";
 import type { SignalLifecycleHook, TBeforeDevtoolsPushFn } from "@/signals/types";
 
@@ -80,6 +82,7 @@ export class CacheEntry<TState, SValue> {
   private readonly _retainer;
   private readonly _held;
   private readonly _onComplete?: () => void;
+  private readonly _onUnhandledError?: TOnEntryError;
   private readonly _awaiter = new Awaiter<SValue>();
 
   private _isCompleted = false;
@@ -90,12 +93,15 @@ export class CacheEntry<TState, SValue> {
     onActive?: () => void;
     onMelting?: () => void;
     onComplete?: () => void;
+    onUnhandledError?: TOnEntryError;
     retentionTime: number | false | ((value: SValue) => number | false);
     devtoolsKey: string;
     beforeDevtoolsPush?: TBeforeDevtoolsPushFn<SValue>;
     select: (state: TState, previous: SValue | null) => SValue;
   }) {
+    const { onUnhandledError } = options;
     this._onComplete = options.onComplete;
+    this._onUnhandledError = onUnhandledError;
     this._select = options.select;
 
     this.cell$ = createCellNode<TState, SValue>(
@@ -112,6 +118,7 @@ export class CacheEntry<TState, SValue> {
         const { retentionTime } = options;
         return typeof retentionTime === "function" ? retentionTime(this.cell$.peek().value) : retentionTime;
       }),
+      onRetentionTimeError: onUnhandledError && ((error) => onUnhandledError(error, "retentionTime")),
       key: options.devtoolsKey,
       onActive: () => untracked(() => options.onActive?.()),
       onMelting: () => untracked(() => options.onMelting?.()),
@@ -176,7 +183,25 @@ export class CacheEntry<TState, SValue> {
     if (this.isCompleted) return;
     const { state: previous, value } = this.cell$.peek();
     if (Object.is(state, previous)) return;
-    this.cell$.set({ state, value: this._select(state, value) }, actionName);
+    this.batch(() => this.cell$.set({ state, value: this._select(state, value) }, actionName));
+  }
+
+  /**
+   * Runs writes as one batch. An error thrown by `write` itself reaches the
+   * caller; one thrown by a subscriber reacting to it does not: the write is
+   * done by then, and the caller must be able to finish its transition.
+   */
+  batch(write: () => void): void {
+    let isWritten = false;
+    try {
+      Batcher.run(() => {
+        write();
+        isWritten = true;
+      });
+    } catch (error) {
+      if (!isWritten) throw error;
+      this._reportSubscriberError(error);
+    }
   }
 
   complete(): void {
@@ -190,5 +215,17 @@ export class CacheEntry<TState, SValue> {
       this.cell$.dispose();
       this._held.dispose();
     }
+  }
+
+  // ==================== Private ====================
+
+  private _reportSubscriberError(error: unknown): void {
+    if (this._onUnhandledError) {
+      this._onUnhandledError(error, "subscriber");
+      return;
+    }
+    setTimeout(() => {
+      throw error;
+    });
   }
 }

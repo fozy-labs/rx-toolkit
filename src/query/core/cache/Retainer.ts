@@ -63,7 +63,9 @@ export class Retainer {
     } catch (error) {
       // The policy runs inside a consumer's teardown; its throw must not
       // surface there as an UnsubscriptionError. A failed policy evicts.
-      console.error(`[rxt] retentionTime threw for entry "${this._opts.key}"`, error);
+      const { onRetentionTimeError } = this._opts;
+      if (onRetentionTimeError) onRetentionTimeError(error);
+      else console.error(`[rxt] retentionTime threw for entry "${this._opts.key}"`, error);
       delay = 0;
     }
 

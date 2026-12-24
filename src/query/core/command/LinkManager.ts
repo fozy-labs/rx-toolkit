@@ -14,6 +14,13 @@ export interface TLinkedPatch {
   handle: IPatchHandle;
 }
 
+/** Receives what a link callback threw while a mutation settles. Must not throw. */
+type TOnLinkError = (error: unknown) => void;
+
+function logLinkError(error: unknown): void {
+  console.error("[LinkManager] A link callback threw while settling a mutation; continuing.", error);
+}
+
 // ==================== LinkManager ====================
 
 /**
@@ -63,7 +70,7 @@ export class LinkManager<TArgs, TData> {
     return patches;
   }
 
-  applyUpdatePatches(args: TArgs, result: TData): void {
+  applyUpdatePatches(args: TArgs, result: TData, onError: TOnLinkError = logLinkError): void {
     for (const link of this._links) {
       if (!link.update) continue;
 
@@ -81,12 +88,12 @@ export class LinkManager<TArgs, TData> {
           link.update!(draft, args, result);
         });
 
-        if (handle) this._commitAfterRun(entry, handle);
-      });
+        if (handle) this._commitAfterRun(entry, handle, onError);
+      }, onError);
     }
   }
 
-  invalidateResources(args: TArgs): void {
+  invalidateResources(args: TArgs, onError: TOnLinkError = logLinkError): void {
     for (const link of this._links) {
       if (!link.invalidate) continue;
 
@@ -103,7 +110,7 @@ export class LinkManager<TArgs, TData> {
         } else {
           link.resource.invalidate(forwardedArgs, invalidate);
         }
-      });
+      }, onError);
     }
   }
 
@@ -121,13 +128,18 @@ export class LinkManager<TArgs, TData> {
    * - invalidation is the reconciliation that repairs a bad patch, so it must
    *   still run after a failed `update`.
    */
-  settle(args: TArgs, patches: TLinkedPatch[], result: PromiseSettledResult<TData>): void {
+  settle(
+    args: TArgs,
+    patches: TLinkedPatch[],
+    result: PromiseSettledResult<TData>,
+    onError: TOnLinkError = logLinkError,
+  ): void {
     if (result.status === "fulfilled") {
-      this.applyUpdatePatches(args, result.value);
-      for (const p of patches) this._commitAfterRun(p.entry, p.handle);
-      this.invalidateResources(args);
+      this.applyUpdatePatches(args, result.value, onError);
+      for (const p of patches) this._commitAfterRun(p.entry, p.handle, onError);
+      this.invalidateResources(args, onError);
     } else {
-      for (const p of patches) this._runIsolated(() => p.handle.abort());
+      for (const p of patches) this._runIsolated(() => p.handle.abort(), onError);
     }
   }
 
@@ -140,10 +152,10 @@ export class LinkManager<TArgs, TData> {
    * rebase. An `invalidate` that cancels the run flushes the commit on the
    * abort, ahead of the re-query the cancellation starts.
    */
-  private _commitAfterRun(entry: IQueryCacheEntry<any, any>, handle: IPatchHandle): void {
+  private _commitAfterRun(entry: IQueryCacheEntry<any, any>, handle: IPatchHandle, onError: TOnLinkError): void {
     // Every entry is a QueryCacheEntry; the method is internal to the
     // cache layer.
-    (entry as QueryCacheEntry<any, any>)._afterRunInFlight(() => this._runIsolated(() => handle.commit()));
+    (entry as QueryCacheEntry<any, any>)._afterRunInFlight(() => this._runIsolated(() => handle.commit(), onError));
   }
 
   /**
@@ -152,11 +164,11 @@ export class LinkManager<TArgs, TData> {
    * silently swallowed) because it almost always signals a bug in a
    * user-supplied link callback.
    */
-  private _runIsolated(fn: () => void): void {
+  private _runIsolated(fn: () => void, onError: TOnLinkError): void {
     try {
       fn();
     } catch (error) {
-      console.error("[LinkManager] A link callback threw while settling a mutation; continuing.", error);
+      onError(error);
     }
   }
 }

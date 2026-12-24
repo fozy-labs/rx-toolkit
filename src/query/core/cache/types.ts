@@ -5,6 +5,7 @@ import type {
   TQueryEntryState,
   TQueryFnResult,
   TQueryStartedContext,
+  TUnhandledErrorOrigin,
 } from "@/query/types";
 import type { SignalLifecycleHook, TBeforeDevtoolsPushFn } from "@/signals/types";
 
@@ -18,6 +19,9 @@ export type TQueryInitialState<TArgs, TData>
   = | { status: "pending"; args: TArgs; isStale: true }
     | { status: "success"; args: TArgs; isStale: boolean; data: TData; updatedAt?: number };
 
+/** Must not throw. */
+export type TOnEntryError = (error: unknown, origin: Extract<TUnhandledErrorOrigin, "subscriber" | "retentionTime">) => void;
+
 export interface IQueryCacheEntryOptions<TArgs, TData> {
   keyedArgs: TKeyed<TArgs>;
   hooks?: SignalLifecycleHook<TQueryEntryState<TArgs, TData>>[];
@@ -30,6 +34,7 @@ export interface IQueryCacheEntryOptions<TArgs, TData> {
   queryFn: (keyedArgs: TKeyed<TArgs>, signal: AbortSignal) => TQueryFnResult<TData>;
   onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
   mapError?: (error: unknown) => unknown;
+  onUnhandledError?: TOnEntryError;
   initialState?: TQueryInitialState<TArgs, TData>;
   invalidateInFlight?: TInFlightPolicy;
   beforeInvalidate?: () => boolean | void;
@@ -38,6 +43,7 @@ export interface IQueryCacheEntryOptions<TArgs, TData> {
 
 export interface TRetainerOptions {
   retentionTime: () => number | false;
+  onRetentionTimeError?: (error: unknown) => void;
   key: string;
   onActive: () => void;
   onMelting: () => void;

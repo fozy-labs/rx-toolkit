@@ -1,6 +1,6 @@
 import { first, firstValueFrom, tap } from "rxjs";
 
-import { Batcher, Signal, SourceSignal } from "@/signals";
+import { Batcher, Signal } from "@/signals";
 
 import { SKIP } from "../../constants";
 import { errorSlotOf, isDataState } from "../machine/machine-helpers";
@@ -50,19 +50,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     isDisabled: true,
   });
 
-  readonly _serverState$ = Signal.compute<TResourceSwrState<TArgs, TData, TError>>(
-    () => this._deriveState(false),
-    { isDisabled: true },
-  );
-
-  private _observers = 0;
-  private readonly _observed$ = SourceSignal.create<void>(() => {
-    this._observers += 1;
-    return () => {
-      this._observers -= 1;
-    };
-  }, undefined);
-
   private _previous$: ReadonlySignal<QueryCacheEntry<TArgs, TData> | null> | null = null;
   private _placeholder: PlaceholderMemo<TData> | null = null;
   private _isStarted = false;
@@ -81,25 +68,11 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     return this._tracking$.peek()?.keyed.value ?? null;
   }
 
-  start(): void {
-    this._isStarted = true;
-
-    const tracking = this._tracking$.peek();
-
-    if (!tracking) {
-      return;
-    }
-
-    this._initiate(tracking.keyed);
-  }
-
   switch(args: TArgsOrVoidOrSkip<TArgs>, options?: TSwrSwitchOptions): void {
     this._isMarked = options?.markPending ?? false;
     const tracking = this._tracking$.peek();
 
     if (args === SKIP) {
-      // With or without tracked args: an SWR that only adopted previous
-      // data (see `adoptPrevious`) drops it all the same.
       this._releaseBridge();
       this._previous$ = null;
       this._placeholder = null;
@@ -118,9 +91,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
       this._promoteToPrevious(tracking);
     }
 
-    // The memoized placeholder belonged to the old args key. The SWR
-    // fallback is deliberately kept: a placeholder only hides previous data,
-    // it never drops it.
     this._placeholder = null;
 
     const newEntry = this._resource.getEntry$(keyed);
@@ -152,12 +122,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
   invalidate = (opts?: TInvalidateOptions) => {
     const state = this.state$.peek();
 
-    // Rows 7, 8 and 13 are one and the same entry status (`error`): which
-    // of them is on screen depends on previous / placeholder data, and both
-    // live in the SWR, invisible to the entry. The entry therefore has to
-    // accept `invalidate()` from `error` (edges 8 → 4 and 13 → 3), and only
-    // the SWR can reject row 7, where there is nothing to re-validate —
-    // `retry()` is the edge the matrix draws out of it.
     if (state.status === "error" && state.dataSource === "none") {
       console.warn(
         "[rxt] invalidate() called with nothing on screen to re-validate: "
@@ -191,10 +155,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
       return Promise.resolve();
     }
 
-    // Never rejects: a settle resolves it; teardown (SWR disposed before
-    // settling — the source completes → EmptyError) merely clears the cache so a
-    // later loading phase can suspend again. The instance is cached so repeated
-    // renders throw the same promise.
     const settle = (): void => {
       this._whenSettled[mode] = null;
     };
@@ -215,16 +175,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
 
     if (!entry) {
       if (this._isStarted) {
-        // Entry creation has side effects (creates a cache entry + starts a
-        // fetch), so it cannot run synchronously inside this computed. Defer it —
-        // but on the microtask re-check that `tracking` is still the live one:
-        // args may have advanced, or the SWR may have been stopped/cleared,
-        // within the same tick. Creating the captured key then would spawn a
-        // phantom cache entry + fetch for args nobody tracks anymore.
-        //
-        // Only while observed, on both ends: an entry nobody holds was never
-        // held, so it would never expire. A cold read creates nothing, and a
-        // subscription dropped before the microtask cancels the creation.
         this._observed$();
 
         if (this._observers > 0) {
@@ -249,8 +199,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
       return this._idleState;
     }
 
-    // What the entry shows once held: a read ahead of the subscription (a
-    // render) already sees the revalidation that subscription starts.
     const entryState = entry.state$();
     return this._deriveNotIdleState(tracking.keyed, onHold ? entry._stateOnHold(entryState) : entryState);
   }
@@ -276,7 +224,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     this._bridgeRelease = bridge;
   }
 
-  /** Release the standing bridging hold, if any (see {@link _initiate}). */
   private _releaseBridge(): void {
     this._bridgeRelease?.();
     this._bridgeRelease = null;
@@ -292,20 +239,12 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     keyed: TKeyed<TArgs>,
     entryState: TQueryEntryState<TArgs, TData>,
   ): TResourceSwrState<TArgs, TData, TError> {
-    // Rows whose data comes from the entry itself are the entry rows, shared
-    // with `Resource.getState`; the SWR only adds its methods. Rows that
-    // show what the entry does not have — a placeholder, or the previous
-    // args' data — are built here, in display priority.
     switch (entryState.payload.status) {
-      // Rows 2 / 3 / 4, or 10 / 14 / 11 when the run retries a failure.
       case "pending": {
         return this._createLoadingState(keyed, entryState.payload);
       }
 
       case "success": {
-        // Row 5. Fresh data of the observed args outranks everything the
-        // SWR held for them: the SWR fallback and the placeholder memo
-        // have done their job and are dropped.
         this._previous$ = null;
         this._placeholder = null;
 
@@ -313,9 +252,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
       }
 
       case "error": {
-        // Rows 13 / 8 / 7 — the entry holds nothing, so whatever the SWR
-        // can still show stays on screen. An entry `error` always carries
-        // its failure; the cast is sound per the mapError contract.
         const errorSlot = { hasError: true, error: entryState.payload.error as TError } as const;
         const placeholder = this._placeholderFor(keyed);
 
@@ -354,8 +290,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
         return this._withMethods(buildEntryState<TArgs, TData, TError>(keyed.value, entryState));
       }
 
-      // Rows 6 / 12 and row 9 — the entry's own data is on screen, so
-      // neither the placeholder nor the SWR fallback is consulted.
       case "invalidating":
       case "invalidate-error": {
         return this._withMethods(buildEntryState<TArgs, TData, TError>(keyed.value, entryState));
@@ -387,14 +321,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
       : null;
   }
 
-  /**
-   * The resource's `placeholderData` result for these args, memoized on the
-   * args key: the option is consulted once per key, so a retry, an
-   * invalidation or a plain re-derivation reuses the first answer and the
-   * `previous` it was handed stays a snapshot of that moment. The memo is
-   * dropped when the args change, on `SKIP` and on `success`; a cache hit
-   * never reaches this branch at all.
-   */
   private _placeholderFor(keyed: TKeyed<TArgs>): { data: TData } | null {
     const placeholderData = this._resource._placeholderData;
     if (!placeholderData) return null;
@@ -408,14 +334,6 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     return result;
   }
 
-  /**
-   * The in-flight state for `keyed`: a placeholder when the resource
-   * synthesizes one (rows 3 / 14), else the previous args' data (rows 4 / 11),
-   * else nothing (rows 2 / 10). `entryState` is the entry's pending state,
-   * or `null` before the entry exists — a started (or marked) SWR is
-   * already loading, and the entry it is about to create starts without a
-   * failure.
-   */
   private _createLoadingState(
     keyed: TKeyed<TArgs>,
     entryState: TQueryEntryPendingState<TArgs>["payload"] | null,
@@ -464,16 +382,11 @@ export class ResourceSwr<TArgs, TData, TError = unknown> implements IResourceSwr
     return this._withMethods(buildPendingEntryState<TArgs, TError>(keyed.value, error));
   }
 
-  // Declared after the method fields above: a field initializer may only
-  // read fields already initialized.
-
-  /** The state methods, identical on every row; spread into each of them. */
   private readonly _methods = {
     retry: this.retry,
     invalidate: this.invalidate,
   };
 
-  /** Row 1 — the SWR observes nothing. */
   private _idleState: TResourceSwrState<TArgs, TData, TError> = {
     ...IDLE_ENTRY_STATE,
     ...this._methods,

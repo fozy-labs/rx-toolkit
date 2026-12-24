@@ -54,6 +54,33 @@ export type TErrorContext = {
  */
 export type TMapError<TError = unknown> = (error: unknown, ctx: TErrorContext) => TError;
 
+// ==================== Unhandled Error Types ====================
+
+/**
+ * What threw:
+ * - `subscriber` — a reaction to a cache write, such as an effect reading the entry;
+ * - `mapError`, `retentionTime` — the option of that name;
+ * - `link` — a callback of a command link, run while the mutation settles.
+ */
+export type TUnhandledErrorOrigin = "subscriber" | "mapError" | "retentionTime" | "link";
+
+/** Provenance passed to {@link TOnUnhandledError}: the operation during which the error was thrown. */
+export interface TUnhandledErrorContext {
+  origin: TUnhandledErrorOrigin;
+  source: "resource" | "command";
+  args: unknown;
+  /** Serialized cache-entry key. */
+  entryKey: string;
+  /** Resource/command key, when one is configured. */
+  key?: string;
+}
+
+/**
+ * Receives errors of user code that no caller can catch. A failed query is not
+ * one of them: its error is part of the entry's state.
+ */
+export type TOnUnhandledError = (error: unknown, ctx: TUnhandledErrorContext) => void;
+
 // ==================== Plugin Types ====================
 
 export interface IPluginContext {
@@ -154,6 +181,16 @@ export interface TCreateApiOptions<TPlugins extends readonly IPlugin[] = readonl
    * is typed as its return value instead of `unknown`. See {@link TMapError}.
    */
   mapError?: TMapError<TError>;
+  /**
+   * Called with an error thrown by a subscriber of a cache entry or by a user
+   * callback; see {@link TOnUnhandledError}. A write reports only the first
+   * error of its subscribers. Inside an outer `Batcher.run` subscribers run
+   * when that batch ends, so their error is thrown from it instead.
+   *
+   * Without a handler a subscriber's error is thrown from a timer, and a
+   * callback's error is logged with `console.error`.
+   */
+  onUnhandledError?: TOnUnhandledError;
   onCacheEntryAdded?: TLifecycleHookOption<(args: unknown, ctx: TCacheEntryAddedContext<unknown, unknown>) => void>;
   onQueryStarted?: TLifecycleHookOption<
     (args: unknown, ctx: TQueryStartedContext<unknown, unknown>) => void | Promise<void>

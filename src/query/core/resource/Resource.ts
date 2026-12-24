@@ -1,4 +1,4 @@
-import { Batcher, Signal, unstable_KeyedSignal } from "@/signals";
+import { Signal, unstable_KeyedSignal } from "@/signals";
 import { untracked } from "@/signals/base/untracked";
 
 import { abortReason } from "../../lib/abortReason";
@@ -22,6 +22,7 @@ import type {
   TInvalidateOptions,
   TKeyed,
   TMapError,
+  TOnUnhandledError,
   TQueryFnResult,
   TResourceEnsureOptions,
   TResourceEntryState,
@@ -40,6 +41,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
   private readonly _retentionTime: IResourceConfig<TArgs, TData>["retentionTime"];
   private readonly _serializeArgs: (args: TArgs) => string;
   private readonly _mapError: TMapError;
+  private readonly _onUnhandledError: TOnUnhandledError | undefined;
   private readonly _onCacheEntryAdded;
   private readonly _onQueryStarted;
   private readonly _allowStreamPatches: boolean;
@@ -64,6 +66,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
     this._retentionTime = config.retentionTime;
     this._serializeArgs = config.serializeArgs;
     this._mapError = config.mapError ?? ((error) => error);
+    this._onUnhandledError = config.onUnhandledError;
     this._onCacheEntryAdded = config.onCacheEntryAdded;
     this._onQueryStarted = config.onQueryStarted;
     this._allowStreamPatches = config.allowStreamPatches ?? false;
@@ -287,7 +290,7 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
 
   private _registerEntry(entry: QueryCacheEntry<TArgs, TData>): void {
     // The producer and its hooks can re-enter the cache before start() returns.
-    Batcher.run(() => {
+    entry.batch(() => {
       this._cache.set(entry.keyedArgs.key, entry);
       entry.start();
     });
@@ -326,12 +329,21 @@ class Resource<TArgs, TData, TError = unknown> implements IResource<TArgs, TData
       });
     };
 
+    const onUnhandledError = this._onUnhandledError;
+
     entry = new QueryCacheEntry<TArgs, TData>({
       queryFn: wrappedQueryFn,
       retentionTime: this._entryRetentionTime(keyed),
       keyedArgs: keyed,
       devtoolsKeyPrefix: this._key,
       mapError: wrappedMapError,
+      onUnhandledError: onUnhandledError && ((error, origin) => onUnhandledError(error, {
+        origin,
+        source: "resource",
+        args: keyed.value,
+        entryKey: keyed.key,
+        key: this._key,
+      })),
       initialState,
       invalidateInFlight: this._invalidateInFlight,
       beforeDevtoolsPush: this._beforeDevtoolsPush,

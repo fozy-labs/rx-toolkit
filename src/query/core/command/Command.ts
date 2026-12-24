@@ -1,5 +1,5 @@
 import { randomUUID } from "@/common/utils/randomUUID";
-import { Batcher, Signal, unstable_KeyedSignal } from "@/signals";
+import { Signal, unstable_KeyedSignal } from "@/signals";
 import { untracked } from "@/signals/base/untracked";
 
 import { KEYED_BRAND } from "../../constants";
@@ -22,6 +22,8 @@ import type {
   TBoundCommand,
   TKeyed,
   TMapError,
+  TOnUnhandledError,
+  TUnhandledErrorOrigin,
 } from "@/query/types";
 
 // ==================== Command ====================
@@ -46,6 +48,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
   private readonly _retentionTime;
   private readonly _generateRequestId: (args: TArgs) => string | Promise<string>;
   private readonly _mapError: TMapError;
+  private readonly _onUnhandledError: TOnUnhandledError | undefined;
   private readonly _onCacheEntryAdded;
   private readonly _onQueryStarted;
 
@@ -58,6 +61,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     this._retentionTime = config.retentionTime;
     this._generateRequestId = config.generateRequestId ?? randomUUID;
     this._mapError = config.mapError ?? ((error) => error);
+    this._onUnhandledError = config.onUnhandledError;
     this._onCacheEntryAdded = config.onCacheEntryAdded;
     this._onQueryStarted = config.onQueryStarted;
   }
@@ -107,6 +111,12 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
 
     const linkManager = this._linkManager;
 
+    const onUnhandledError = this._onUnhandledError;
+    const reportError = onUnhandledError && ((error: unknown, origin: TUnhandledErrorOrigin) => {
+      onUnhandledError(error, { origin, source: "command", args, entryKey: resolvedEntryKey, key: this._key });
+    });
+    const onLinkError = reportError && ((error: unknown) => reportError(error, "link"));
+
     // Optimistic patches are applied inside wrappedQueryFn (first run only),
     // so a throwing optimisticUpdate enters the entry's state like any other
     // mutation failure — the entry exists and settles in `error`, state
@@ -119,7 +129,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     const settleLinks = (outcome: PromiseSettledResult<TData>): void => {
       const handles = patchHandles;
       patchHandles = [];
-      linkManager.settle(args, handles, outcome);
+      linkManager.settle(args, handles, outcome, onLinkError);
     };
 
     // Clean up existing entry for the same entry key, if any — it is
@@ -261,6 +271,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
         keyedArgs: keyed,
         devtoolsKeyPrefix: this._key,
         mapError,
+        onUnhandledError: reportError,
         onQueryStarted: this._onQueryStarted,
         onComplete: () => {
           if (this._cache.get(resolvedEntryKey) === entry) this._cache.delete(resolvedEntryKey);
@@ -277,7 +288,7 @@ export class Command<TArgs, TData, TError = unknown> implements ICommand<TArgs, 
     // completes and the new one is set inside one batch. The entry-less state in
     // between is never published. An `idle` would otherwise flash between
     // `success` and `pending` on every repeat save.
-    Batcher.run(() => {
+    entry.batch(() => {
       this._cache.set(resolvedEntryKey, entry);
       existing?.complete();
       entry.start();

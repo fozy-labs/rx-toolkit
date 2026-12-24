@@ -1,4 +1,4 @@
-import type { TLifecycleHookOption, TMapError } from "./api";
+import type { TLifecycleHookOption, TMapError, TOnUnhandledError } from "./api";
 import type { IQueryCacheEntry, TCacheEntryAddedContext, TQueryStartedContext } from "./cache";
 import type {
   TArgsOrKeyed,
@@ -309,6 +309,8 @@ export interface IResourceConfig<TArgs, TData> {
    * defaults to identity if constructed directly. See {@link TMapError}.
    */
   mapError?: TMapError;
+  /** See {@link TCreateApiOptions.onUnhandledError}. Must not throw; the Api supplies a safe wrapper. */
+  onUnhandledError?: TOnUnhandledError;
   onCacheEntryAdded?: (args: TArgs, ctx: TCacheEntryAddedContext<TArgs, TData>) => void;
   onQueryStarted?: (args: TArgs, ctx: TQueryStartedContext<TArgs, TData>) => void | Promise<void>;
   /**
