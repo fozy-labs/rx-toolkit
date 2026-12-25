@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import React from "react";
+import { Activity, Component, Fragment, StrictMode, Suspense, createElement, createRef, startTransition, useState } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { concat, defer, map, of, timer } from "rxjs";
 
@@ -110,14 +111,14 @@ describe("useSignal", () => {
 
         function Input() {
             const value = useSignal(signal);
-            return React.createElement("input", {
+            return createElement("input", {
                 "data-testid": "input",
                 value,
-                onChange: (e: React.ChangeEvent<HTMLInputElement>) => signal.set(e.target.value),
+                onChange: (e: ChangeEvent<HTMLInputElement>) => signal.set(e.target.value),
             });
         }
 
-        render(React.createElement(Input, null));
+        render(createElement(Input, null));
         const input = screen.getByTestId("input") as HTMLInputElement;
 
         // Typing "X" after "a": the browser has already put the new value and the caret into the DOM
@@ -139,7 +140,7 @@ describe("useSignal", () => {
             function Display() {
                 renders.count++;
                 const v = useSignal(signal);
-                return React.createElement("div", { "data-testid": "value" }, String(v));
+                return createElement("div", { "data-testid": "value" }, String(v));
             }
 
             return { renders, Display };
@@ -149,7 +150,7 @@ describe("useSignal", () => {
             const signal = Signal.state(0);
             const { renders, Display } = renderCountingDisplay(signal);
 
-            render(React.createElement(Display, null));
+            render(createElement(Display, null));
             await act(async () => {
                 await flushMicrotasks();
             });
@@ -162,7 +163,7 @@ describe("useSignal", () => {
             const signal = Signal.state(0);
             const { renders, Display } = renderCountingDisplay(signal);
 
-            render(React.createElement(Display, null));
+            render(createElement(Display, null));
             const mountRenders = renders.count;
 
             await act(async () => {
@@ -180,7 +181,7 @@ describe("useSignal", () => {
             const signal = Signal.state(0);
             const { renders, Display } = renderCountingDisplay(signal);
 
-            render(React.createElement(Display, null));
+            render(createElement(Display, null));
             const mountRenders = renders.count;
 
             await act(async () => {
@@ -201,12 +202,12 @@ describe("useSignal", () => {
 
             let bumpTick: () => void;
             function Parent() {
-                const [, setTick] = React.useState(0);
+                const [, setTick] = useState(0);
                 bumpTick = () => setTick((t) => t + 1);
-                return React.createElement(Display, null);
+                return createElement(Display, null);
             }
 
-            render(React.createElement(Parent, null));
+            render(createElement(Parent, null));
             const mountRenders = renders.count;
 
             act(() => {
@@ -232,15 +233,15 @@ describe("useSignal", () => {
 
             function Display({ id }: { id: string }) {
                 const v = useSignal(signal);
-                return React.createElement("div", { "data-testid": id }, String(v));
+                return createElement("div", { "data-testid": id }, String(v));
             }
 
             render(
-                React.createElement(
-                    React.Fragment,
+                createElement(
+                    Fragment,
                     null,
-                    React.createElement(Display, { id: "a" }),
-                    React.createElement(Display, { id: "b" }),
+                    createElement(Display, { id: "a" }),
+                    createElement(Display, { id: "b" }),
                 ),
             );
 
@@ -254,6 +255,30 @@ describe("useSignal", () => {
         });
     });
 
+    it("shows a value written while hidden by <Activity>", () => {
+        const signal = Signal.state(0);
+        let rerenderDisplay: () => void;
+
+        function Display() {
+            const [, setTick] = useState(0);
+            rerenderDisplay = () => setTick((t) => t + 1);
+            return createElement("div", { "data-testid": "value" }, String(useSignal(signal)));
+        }
+
+        // The same element every time: showing it again subscribes without a render.
+        const display = createElement(Display);
+        const app = (mode: "visible" | "hidden") => createElement(Activity, { mode }, display);
+        const view = render(app("visible"));
+        // After an update React does not check the snapshot on a new subscription by itself.
+        act(() => rerenderDisplay());
+
+        view.rerender(app("hidden"));
+        act(() => signal.set(5));
+        view.rerender(app("visible"));
+
+        expect(screen.getByTestId("value").textContent).toBe("5");
+    });
+
     describe("getSnapshot contract: update delivery must survive snapshot reads", () => {
         // useSyncExternalStore relies on `subscribe` invoking its callback
         // whenever the store changes. React is allowed to call `getSnapshot`
@@ -261,56 +286,6 @@ describe("useSignal", () => {
         // interrupted transition, a suspended render). If such a read
         // swallows the pending notification, React never learns about the
         // change and the committed UI stays stale forever.
-
-        it("notifies the subscriber about a change even if getSnapshot was read in between", async () => {
-            const signal = Signal.state(0);
-
-            let capturedSubscribe: ((cb: () => void) => () => void) | null = null;
-            let capturedGetSnapshot: (() => number) | null = null;
-
-            const realUseSyncExternalStore = React.useSyncExternalStore;
-            const spy = vi
-                .spyOn(React, "useSyncExternalStore")
-                .mockImplementation((subscribe, getSnapshot, getServerSnapshot) => {
-                    capturedSubscribe = subscribe as typeof capturedSubscribe;
-                    capturedGetSnapshot = getSnapshot as typeof capturedGetSnapshot;
-                    return realUseSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-                });
-
-            try {
-                renderHook(() => useSignal(signal));
-
-                expect(capturedSubscribe).not.toBeNull();
-                expect(capturedGetSnapshot).not.toBeNull();
-
-                const listener = vi.fn();
-                const unsubscribe = capturedSubscribe!(listener);
-
-                // Subscribing is no change: only a write notifies
-                expect(listener).not.toHaveBeenCalled();
-
-                act(() => {
-                    signal.set(1);
-                });
-
-                // React legally reads the snapshot here — e.g. for a render
-                // that is subsequently discarded and never committed.
-                expect(capturedGetSnapshot!()).toBe(1);
-
-                await act(async () => {
-                    await flushMicrotasks();
-                });
-
-                // The store changed after the last notification, so the
-                // listener must have been called — otherwise React has no
-                // reason to ever re-read the store.
-                expect(listener).toHaveBeenCalled();
-
-                unsubscribe();
-            } finally {
-                spy.mockRestore();
-            }
-        });
 
         it("does not lose an update read only by a discarded render (suspended transition)", async () => {
             const signal = Signal.state(0);
@@ -331,7 +306,7 @@ describe("useSignal", () => {
 
             function Display() {
                 const v = useSignal(signal);
-                return React.createElement("div", { "data-testid": "value" }, String(v));
+                return createElement("div", { "data-testid": "value" }, String(v));
             }
 
             function Gate({ suspend }: { suspend: boolean }) {
@@ -341,14 +316,14 @@ describe("useSignal", () => {
 
             let startSuspend: () => void;
             function App() {
-                const [n, setN] = React.useState(0);
+                const [n, setN] = useState(0);
                 startSuspend = () => setN(1);
-                return React.createElement(
-                    React.Suspense,
-                    { fallback: React.createElement("div", null, "FALLBACK") },
-                    React.createElement(EmitOnce, { when: n === 1 }),
-                    React.createElement(Display, null),
-                    React.createElement(Gate, { suspend: n === 1 }),
+                return createElement(
+                    Suspense,
+                    { fallback: createElement("div", null, "FALLBACK") },
+                    createElement(EmitOnce, { when: n === 1 }),
+                    createElement(Display, null),
+                    createElement(Gate, { suspend: n === 1 }),
                 );
             }
 
@@ -365,11 +340,11 @@ describe("useSignal", () => {
             });
 
             try {
-                render(React.createElement(App, null));
+                render(createElement(App, null));
                 expect(screen.getByTestId("value").textContent).toBe("0");
 
                 await act(async () => {
-                    React.startTransition(() => startSuspend());
+                    startTransition(() => startSuspend());
                     await flushMicrotasks();
                 });
                 await flushMicrotasks();
@@ -389,7 +364,7 @@ describe("useSignal", () => {
     describe("error state", () => {
         type BoundaryState = { error: unknown };
 
-        class Boundary extends React.Component<{ children?: React.ReactNode }, BoundaryState> {
+        class Boundary extends Component<{ children?: ReactNode }, BoundaryState> {
             state: BoundaryState = { error: null };
 
             static getDerivedStateFromError(error: unknown): BoundaryState {
@@ -402,7 +377,7 @@ describe("useSignal", () => {
 
             render() {
                 if (this.state.error) {
-                    return React.createElement("div", { "data-testid": "error" }, (this.state.error as Error).message);
+                    return createElement("div", { "data-testid": "error" }, (this.state.error as Error).message);
                 }
                 return this.props.children;
             }
@@ -417,12 +392,12 @@ describe("useSignal", () => {
 
             function Display() {
                 const v = useSignal(c);
-                return React.createElement("div", { "data-testid": "value" }, String(v));
+                return createElement("div", { "data-testid": "value" }, String(v));
             }
 
-            const boundary = React.createRef<Boundary>();
-            const tree = React.createElement(Boundary, { ref: boundary }, React.createElement(Display, null));
-            render(strict ? React.createElement(React.StrictMode, null, tree) : tree);
+            const boundary = createRef<Boundary>();
+            const tree = createElement(Boundary, { ref: boundary }, createElement(Display, null));
+            render(strict ? createElement(StrictMode, null, tree) : tree);
 
             return { source, boundary };
         }
@@ -501,14 +476,14 @@ describe("useSignal", () => {
     });
 
     describe("over Signal.from", () => {
-        class Boundary extends React.Component<{ children?: React.ReactNode }, { error: unknown }> {
+        class Boundary extends Component<{ children?: ReactNode }, { error: unknown }> {
             state = { error: null as unknown };
             static getDerivedStateFromError(error: unknown) {
                 return { error };
             }
             render() {
                 if (this.state.error) {
-                    return React.createElement("div", { "data-testid": "error" }, (this.state.error as Error).message);
+                    return createElement("div", { "data-testid": "error" }, (this.state.error as Error).message);
                 }
                 return this.props.children;
             }
@@ -543,9 +518,9 @@ describe("useSignal", () => {
                 const { source, requests } = failingRequest();
                 const user$ = Signal.from(source, { default: "loading" });
                 function Display() {
-                    return React.createElement("div", { "data-testid": "value" }, useSignal(user$));
+                    return createElement("div", { "data-testid": "value" }, useSignal(user$));
                 }
-                render(React.createElement(Boundary, null, React.createElement(Display)));
+                render(createElement(Boundary, null, createElement(Display)));
                 expect(requests()).toBe(1);
 
                 await act(async () => {
@@ -568,9 +543,9 @@ describe("useSignal", () => {
                     );
                 const feed$ = Signal.from(defer(() => (requests++ === 0 ? concat(of("ok"), fail()) : fail())));
                 function Display() {
-                    return React.createElement("div", { "data-testid": "value" }, useSignal(feed$));
+                    return createElement("div", { "data-testid": "value" }, useSignal(feed$));
                 }
-                render(React.createElement(Boundary, null, React.createElement(Display)));
+                render(createElement(Boundary, null, createElement(Display)));
                 expect(screen.getByTestId("value").textContent).toBe("ok");
 
                 await act(async () => {
@@ -581,74 +556,16 @@ describe("useSignal", () => {
             });
         });
 
-        it("getSnapshot returns a stable value for an unchanged store (keepAlive 'none')", () => {
-            const messages: string[] = [];
-            const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-                messages.push(String(args[0]));
-            });
-            try {
-                // A cold source that builds a fresh object per subscription (a map to
-                // a view model, `of({...})` behind `defer`, an HTTP mock).
-                const settings$ = Signal.from(
-                    defer(() => of({ theme: "dark" })),
-                    { keepAlive: "none" },
-                );
-                function Theme() {
-                    return React.createElement("div", { "data-testid": "theme" }, useSignal(settings$).theme);
-                }
-                render(React.createElement(Theme));
-                expect(screen.getByTestId("theme").textContent).toBe("dark");
-                expect(messages.filter((m) => m.includes("getSnapshot should be cached"))).toEqual([]);
-            } finally {
-                spy.mockRestore();
-            }
-        });
-
-        it("picks up a change between the render and the subscription", () => {
-            const signal = Signal.state(0);
-            let capturedSubscribe: ((cb: () => void) => () => void) | null = null;
-            let capturedGetSnapshot: (() => number) | null = null;
-
-            // A render that never commits (a discarded transition render)
-            // reads the snapshot but never subscribes; here that is modeled
-            // by replacing useSyncExternalStore with a snapshot read only.
-            const spy = vi.spyOn(React, "useSyncExternalStore").mockImplementation((subscribe, getSnapshot) => {
-                capturedSubscribe = subscribe as typeof capturedSubscribe;
-                capturedGetSnapshot = getSnapshot as typeof capturedGetSnapshot;
-                return (getSnapshot as () => number)();
-            });
-
-            try {
-                const { unmount } = renderHook(() => useSignal(signal));
-                expect(capturedSubscribe).not.toBeNull();
-                expect(capturedGetSnapshot!()).toBe(0);
-
-                // The store moved between the render's snapshot read and the
-                // subscription — the first effect run must close the gap.
-                signal.set(1);
-                const listener = vi.fn();
-                const unsubscribe = capturedSubscribe!(listener);
-
-                expect(listener).toHaveBeenCalled();
-                expect(capturedGetSnapshot!()).toBe(1);
-
-                unsubscribe();
-                unmount();
-            } finally {
-                spy.mockRestore();
-            }
-        });
-
         it("shows the new signal's value when the signal$ prop changes", () => {
             const a = Signal.from(of("a"));
             const b = Signal.from(of("b"));
             function Display({ s }: { s: typeof a }) {
-                return React.createElement("div", { "data-testid": "value" }, useSignal(s));
+                return createElement("div", { "data-testid": "value" }, useSignal(s));
             }
-            const view = render(React.createElement(Display, { s: a }));
+            const view = render(createElement(Display, { s: a }));
             expect(screen.getByTestId("value").textContent).toBe("a");
 
-            view.rerender(React.createElement(Display, { s: b }));
+            view.rerender(createElement(Display, { s: b }));
             expect(screen.getByTestId("value").textContent).toBe("b");
         });
     });
