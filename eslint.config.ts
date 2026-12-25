@@ -19,6 +19,13 @@ export default fozy(
       "no-restricted-imports": [
         "error",
         {
+          paths: [
+            {
+              name: "react",
+              importNames: ["default"],
+              message: "Use named imports: import { useState } from \"react\".",
+            },
+          ],
           patterns: [
             {
               group: ["@preact/signals-core"],
