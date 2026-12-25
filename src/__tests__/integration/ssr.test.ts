@@ -2,7 +2,7 @@
 // cache, renders it and ships a snapshot; the client hydrates the same tree
 // from that snapshot without a mismatch.
 import { act } from "@testing-library/react";
-import React from "react";
+import { Suspense, createElement } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 
@@ -10,7 +10,7 @@ import { createApi } from "@/query/api/createApi";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
 import type { TApiSnapshot } from "@/query/types";
 
-const h = React.createElement;
+const h = createElement;
 
 type TUser = { id: number; name: string };
 
@@ -34,7 +34,7 @@ function SuspenseProfile({ user }: { user: Setup["user"] }) {
 }
 
 function SuspenseApp({ user }: { user: Setup["user"] }) {
-    return h(React.Suspense, { fallback: h("p", null, "loading") }, h(SuspenseProfile, { user }));
+    return h(Suspense, { fallback: h("p", null, "loading") }, h(SuspenseProfile, { user }));
 }
 
 // The pending flag in the markup: a stale snapshot hydrates a marked entry,
@@ -50,7 +50,7 @@ function SuspenseRefreshingProfile({ user }: { user: Setup["user"] }) {
 }
 
 function SuspenseRefreshingApp({ user }: { user: Setup["user"] }) {
-    return h(React.Suspense, { fallback: h("p", null, "loading") }, h(SuspenseRefreshingProfile, { user }));
+    return h(Suspense, { fallback: h("p", null, "loading") }, h(SuspenseRefreshingProfile, { user }));
 }
 
 describe("SSR with a snapshot", () => {

@@ -1,4 +1,4 @@
-import * as React from "react";
+import { useState } from "react";
 
 import { useIsomorphicLayoutEffect } from "@/common/react";
 import { useSignalWithServerSnapshot } from "@/signals/react/useSignalWithServerSnapshot";
@@ -15,7 +15,7 @@ export function useResourceSwr<TArgs, TData, TError>(
     ? SKIP
     : resource.serialize(args as TArgsOrKeyed<TArgs>);
 
-  const [swr] = React.useState(() => resource.createSwr());
+  const [swr] = useState(() => resource.createSwr());
 
   useIsomorphicLayoutEffect(() => {
     swr.switch(args);

@@ -1,3 +1,3 @@
-import React from "react";
+import { useEffect, useLayoutEffect } from "react";
 
-export const useIsomorphicLayoutEffect = typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+export const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;

@@ -1,7 +1,8 @@
 // "React": `Provide` on the instance and `useFormContext()` on the definition, the plugin
 // replacing unstable_formsPlugin(), and the typing of the React members.
 import { render } from "@testing-library/react";
-import React from "react";
+import { Component, createElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { z } from "zod";
 
 import { createApi } from "@/query";
@@ -16,7 +17,7 @@ import {
 } from "../../index";
 import { unstable_FormsReactPlugin, unstable_formsReactPlugin, type FormReactInstanceMembers } from "../../react";
 
-const h = React.createElement;
+const h = createElement;
 const f = FormSignal.field;
 
 afterEach(() => {
@@ -31,7 +32,7 @@ function setup() {
 }
 
 /** Catches a render error of its children and renders nothing instead. */
-class Boundary extends React.Component<{ onError: (error: unknown) => void; children?: React.ReactNode }> {
+class Boundary extends Component<{ onError: (error: unknown) => void; children?: ReactNode }> {
     state = { failed: false };
     static getDerivedStateFromError() {
         return { failed: true };
@@ -45,7 +46,7 @@ class Boundary extends React.Component<{ onError: (error: unknown) => void; chil
 }
 
 /** Renders `element` and returns the error it throws, if any. */
-function renderError(element: React.ReactElement): unknown {
+function renderError(element: ReactElement): unknown {
     vi.spyOn(console, "error").mockImplementation(() => {});
     let caught: unknown;
     render(h(Boundary, { onError: (error) => (caught = error) }, element));

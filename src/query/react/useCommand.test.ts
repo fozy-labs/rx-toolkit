@@ -1,5 +1,5 @@
 import { act, render } from "@testing-library/react";
-import React from "react";
+import { createElement, useLayoutEffect } from "react";
 import { describe, expect, it } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
@@ -8,7 +8,7 @@ import { createApi } from "@/query/api/createApi";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
 import type { TCommandClutchState, TTriggerPromise } from "@/query/types";
 
-const h = React.createElement;
+const h = createElement;
 
 // ==================== Helpers ====================
 
@@ -284,7 +284,7 @@ describe("useCommand", () => {
         const commits: Array<[string, unknown]> = [];
         function Row({ rowId }: { rowId: string }) {
             const [, state] = saveRow.useCommand(rowId);
-            React.useLayoutEffect(() => {
+            useLayoutEffect(() => {
                 commits.push([rowId, state.data]);
             });
             return null;

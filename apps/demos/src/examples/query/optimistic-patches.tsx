@@ -1,4 +1,4 @@
-import React from 'react';
+import { useState } from 'react';
 import { createApi } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Checkbox, Divider } from '@heroui/react';
@@ -45,7 +45,7 @@ let nextId = 1;
 
 export function Base() {
     const state = todoResource.useResource();
-    const [patches, setPatches] = React.useState<PatchDemoItem[]>([]);
+    const [patches, setPatches] = useState<PatchDemoItem[]>([]);
     // A failed invalidation: the data of the current args is still on screen
     // (row 9 of the state matrix) — pending patches survive it.
     const isInvalidateError = state.hasError && state.dataSource === 'current';

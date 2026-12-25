@@ -1,4 +1,3 @@
-import React from "react";
 import { createApi, SKIP, Signal } from "@fozy-labs/rx-toolkit";
 import { reactHooksPlugin, useSignal } from "@fozy-labs/rx-toolkit/react";
 import { Button, Card, CardBody, CardHeader, Chip, Divider, Input } from "@heroui/react";

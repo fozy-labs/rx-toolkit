@@ -1,4 +1,4 @@
-import React from "react";
+import { useMemo, useRef } from "react";
 import { first, firstValueFrom, tap } from "rxjs";
 
 import { useIsomorphicLayoutEffect } from "@/common/react";
@@ -387,10 +387,10 @@ export class ResourcesStore {
  */
 export function useResourcesStore(input: unknown, hookName: string, allowSkip: boolean) {
   const spec = parseResources(input, hookName, allowSkip);
-  const committedRef = React.useRef<ResourcesStore | null>(null);
+  const committedRef = useRef<ResourcesStore | null>(null);
 
   // `spec` is represented by `spec.key`.
-  const store = React.useMemo(() => new ResourcesStore(spec, committedRef.current), [spec.key]);
+  const store = useMemo(() => new ResourcesStore(spec, committedRef.current), [spec.key]);
 
   useIsomorphicLayoutEffect(() => {
     committedRef.current = store;
@@ -398,7 +398,7 @@ export function useResourcesStore(input: unknown, hookName: string, allowSkip: b
   }, [store]);
 
   const states = useSignalWithServerSnapshot(store.state$);
-  const state = React.useMemo(() => store.buildState(states), [store, states]);
+  const state = useMemo(() => store.buildState(states), [store, states]);
 
   return { store, states, state };
 }

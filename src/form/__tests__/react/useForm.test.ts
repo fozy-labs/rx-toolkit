@@ -2,7 +2,8 @@
 // (context at once, state only at idle and unless back to the submit-start snapshot), the
 // definition and key read once, and the Lifetime contract tests that involve React.
 import { act, render } from "@testing-library/react";
-import React from "react";
+import * as React from "react";
+import { StrictMode, createElement, useState } from "react";
 import { z } from "zod";
 
 import { flushUnhandledRejections, trackUnhandledRejections } from "@/__tests__/helpers/unhandled-rejections";
@@ -16,7 +17,7 @@ import { unstable_FormSignal as FormSignal, type FormInstance } from "../../inde
 
 import { isMelting, manualRuns, settle } from "./helpers";
 
-const h = React.createElement;
+const h = createElement;
 const f = FormSignal.field;
 
 afterEach(() => {
@@ -110,7 +111,7 @@ describe("useForm: the instance", () => {
             useSignal(form.state$);
             return null;
         }
-        const view = render(h(React.StrictMode, null, h(Editor)));
+        const view = render(h(StrictMode, null, h(Editor)));
         await settle();
 
         // The double render reuses the instance, and the double effect run re-subscribes to the
@@ -119,7 +120,7 @@ describe("useForm: the instance", () => {
         expect(check.queryFn).toHaveBeenCalledTimes(1);
         expect(check.queryFn).toHaveBeenCalledWith("a@x.com", expect.anything());
 
-        view.rerender(h(React.StrictMode, null, h(Editor)));
+        view.rerender(h(StrictMode, null, h(Editor)));
         await settle();
         expect(initialize).not.toHaveBeenCalled();
         expect(check.queryFn).toHaveBeenCalledTimes(1);
@@ -147,7 +148,7 @@ describe("useForm: devtools", () => {
             form = EmailForm.useForm();
             return null;
         }
-        render(h(React.StrictMode, null, h(Editor)));
+        render(h(StrictMode, null, h(Editor)));
         // The double render reuses the instance.
         expect(registered.filter((name) => name === "signup/note/input$")).toHaveLength(1);
 
@@ -384,7 +385,7 @@ describe("useForm: the init sync", () => {
             const seen: Date[] = [];
             let rerender!: () => void;
             function Editor() {
-                const [, setTick] = React.useState(0);
+                const [, setTick] = useState(0);
                 rerender = () => setTick((n) => n + 1);
                 const form = Profile.useForm({ state: { birthday: makeBirthday() } });
                 seen.push(useSignal(form.fields.birthday.value$));

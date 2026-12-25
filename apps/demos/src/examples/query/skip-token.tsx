@@ -1,4 +1,4 @@
-import React from 'react';
+import { useState } from 'react';
 import { createApi, SKIP } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, cn, Divider } from '@heroui/react';
@@ -37,7 +37,7 @@ const userResource = api.createResource({
 });
 
 export function Base() {
-    const [selectedId, setSelectedId] = React.useState<number | null>(null);
+    const [selectedId, setSelectedId] = useState<number | null>(null);
 
     const state = userResource.useResource(
         selectedId !== null ? selectedId : SKIP,

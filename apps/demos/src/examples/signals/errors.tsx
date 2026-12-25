@@ -1,7 +1,8 @@
 import { Signal } from "@fozy-labs/rx-toolkit";
 import { useSignal } from "@fozy-labs/rx-toolkit/react";
 import { Button, Card, CardBody, CardHeader, Chip, Input } from "@heroui/react";
-import React from "react";
+import { Component, useEffect } from "react";
+import type { ReactNode } from "react";
 
 const raw$ = Signal.state('{ "name": "Ann" }', 'Errors/raw$');
 
@@ -25,8 +26,8 @@ const status$ = Signal.compute(() => {
 const lastValid$ = Signal.state<string>('—', 'Errors/lastValid$');
 
 // Без ErrorBoundary ошибка из чтения в рендере уронила бы весь пример.
-class Boundary extends React.Component<
-    { children: React.ReactNode },
+class Boundary extends Component<
+    { children: ReactNode },
     { error: Error | null }
 > {
     state = { error: null as Error | null };
@@ -61,7 +62,7 @@ export function Base() {
     const status = useSignal(status$);
     const lastValid = useSignal(lastValid$);
 
-    React.useEffect(() => {
+    useEffect(() => {
         // Эффект переживает ошибку зависимости: он ловит её сам и
         // продолжает реагировать на следующие изменения.
         const effect = Signal.effect(() => {

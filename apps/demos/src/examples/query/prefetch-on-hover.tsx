@@ -1,4 +1,4 @@
-import React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createApi } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Chip, cn, Divider, Spinner } from '@heroui/react';
@@ -44,10 +44,10 @@ function UserDetail({ id }: { id: number }) {
     const state = userResource.useResource(id);
 
     // Замер: сколько прошло от монтирования до первого успешного рендера.
-    const startRef = React.useRef(performance.now());
-    const [elapsedMs, setElapsedMs] = React.useState<number | null>(null);
+    const startRef = useRef(performance.now());
+    const [elapsedMs, setElapsedMs] = useState<number | null>(null);
 
-    React.useEffect(() => {
+    useEffect(() => {
         if (state.hasData && elapsedMs === null) {
             setElapsedMs(Math.round(performance.now() - startRef.current));
         }
@@ -89,12 +89,12 @@ function UserDetail({ id }: { id: number }) {
 }
 
 export function Base() {
-    const [selectedId, setSelectedId] = React.useState<number | null>(null);
+    const [selectedId, setSelectedId] = useState<number | null>(null);
 
     // Отображаемый статус прогрева по каждому id (cold = отсутствует в объекте).
-    const [warmStatus, setWarmStatus] = React.useState<Record<number, WarmStatus>>({});
+    const [warmStatus, setWarmStatus] = useState<Record<number, WarmStatus>>({});
     // Защита от повторного prefetch на каждое наведение (ref, не вызывает ререндер).
-    const touched = React.useRef<Set<number>>(new Set());
+    const touched = useRef<Set<number>>(new Set());
 
     const handlePrefetch = (id: number) => {
         if (touched.current.has(id)) return; // уже греется или прогрет

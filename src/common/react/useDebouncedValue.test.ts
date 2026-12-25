@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
-import React, { startTransition, useState } from "react";
+import { StrictMode, createElement, startTransition, useState } from "react";
+import type { PropsWithChildren } from "react";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { useDebouncedValue } from "./useDebouncedValue";
@@ -173,8 +174,8 @@ describe("useDebouncedValue", () => {
 
     it("keeps the timer lifecycle safe under StrictMode", () => {
         vi.useFakeTimers();
-        const wrapper = ({ children }: React.PropsWithChildren) =>
-            React.createElement(React.StrictMode, null, children);
+        const wrapper = ({ children }: PropsWithChildren) =>
+            createElement(StrictMode, null, children);
         const { result, rerender } = renderHook(({ value }) => useDebouncedValue(value, { delay: 50 }), {
             initialProps: { value: "a" },
             wrapper,

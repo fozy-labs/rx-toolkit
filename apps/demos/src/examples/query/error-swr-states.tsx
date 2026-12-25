@@ -1,4 +1,4 @@
-import React from 'react';
+import { useEffect, useState } from 'react';
 import { createApi } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Divider } from '@heroui/react';
@@ -37,13 +37,13 @@ const itemsResource = api.createResource({
 
 export function Base() {
     const state = itemsResource.useResource();
-    const [log, setLog] = React.useState<string[]>([]);
+    const [log, setLog] = useState<string[]>([]);
 
     // A failed invalidation: the query of the current args failed while their
     // own data stays on screen (row 9 of the state matrix).
     const isInvalidateError = state.hasError && state.dataSource === 'current';
 
-    React.useEffect(() => {
+    useEffect(() => {
         const entry = `[${new Date().toLocaleTimeString()}] status=${state.status}, dataSource=${state.dataSource}, hasError=${state.hasError}`;
         setLog(prev => [entry, ...prev].slice(0, 8));
     }, [state.status, state.dataSource, state.hasError]);

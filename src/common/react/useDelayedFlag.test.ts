@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
-import React from "react";
+import { StrictMode, createElement } from "react";
+import type { PropsWithChildren } from "react";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { useDelayedFlag } from "./useDelayedFlag";
@@ -138,8 +139,8 @@ describe("useDelayedFlag", () => {
 
     it("keeps the timer lifecycle safe under StrictMode", () => {
         vi.useFakeTimers();
-        const wrapper = ({ children }: React.PropsWithChildren) =>
-            React.createElement(React.StrictMode, null, children);
+        const wrapper = ({ children }: PropsWithChildren) =>
+            createElement(StrictMode, null, children);
         const { result } = renderHook(() => useDelayedFlag(true, { delay: 25 }), { wrapper });
         expect(result.current).toEqual([false, true]);
         act(() => vi.advanceTimersByTime(24));

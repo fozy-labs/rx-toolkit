@@ -1,4 +1,5 @@
-import React from "react";
+import { Fragment, createElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 /**
  * Helpers for exercising React's *own* concurrent scheduling — transition
@@ -29,13 +30,13 @@ export function Slow(_props: { value: unknown }): null {
 }
 
 /** Two `Slow` siblings after `element`: the second one is where the work loop yields. */
-export function withSlowSiblings(element: React.ReactNode, value: unknown): React.ReactElement {
-    return React.createElement(
-        React.Fragment,
+export function withSlowSiblings(element: ReactNode, value: unknown): ReactElement {
+    return createElement(
+        Fragment,
         null,
         element,
-        React.createElement(Slow, { value }),
-        React.createElement(Slow, { value }),
+        createElement(Slow, { value }),
+        createElement(Slow, { value }),
     );
 }
 

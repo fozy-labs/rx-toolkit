@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import React from "react";
+import { Activity, createElement, startTransition, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
@@ -10,7 +10,7 @@ import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
 import { useInfiniteResource } from "@/query/react/useInfiniteResource";
 import type { TInfiniteResourceState } from "@/query/types";
 
-const h = React.createElement;
+const h = createElement;
 
 // ==================== Helpers ====================
 
@@ -334,7 +334,7 @@ describe("useInfiniteResource", () => {
             state = projection.useInfiniteResource([1, 2]);
             return null;
         }
-        const app = (mode: "visible" | "hidden") => h(React.Activity, { mode, children: h(Feed) });
+        const app = (mode: "visible" | "hidden") => h(Activity, { mode, children: h(Feed) });
 
         const view = render(app("visible"));
         await settle();
@@ -443,7 +443,7 @@ describe("useInfiniteResource", () => {
         }
 
         function App() {
-            const [ids, set] = React.useState([1, 2]);
+            const [ids, set] = useState([1, 2]);
             setIds = set;
             return withSlowSiblings(h(View, { ids }), ids);
         }
@@ -454,7 +454,7 @@ describe("useInfiniteResource", () => {
 
         await outsideAct(async () => {
             renders = 0;
-            React.startTransition(() => setIds([3, 4]));
+            startTransition(() => setIds([3, 4]));
             await sleep(300);
         });
 

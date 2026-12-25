@@ -1,4 +1,4 @@
-import React from 'react';
+import { useState } from 'react';
 import { createApi } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Checkbox, Divider } from '@heroui/react';
@@ -59,7 +59,7 @@ const toggleTodoCommand = api.createCommand<{ id: number; completed: boolean }, 
 export function Base() {
     const resourceState = todosResource.useResource();
     const [trigger, commandState] = toggleTodoCommand.useCommand();
-    const [lastAction, setLastAction] = React.useState<string | null>(null);
+    const [lastAction, setLastAction] = useState<string | null>(null);
 
     const handleToggle = async (item: TodoItem) => {
         const newCompleted = !item.completed;

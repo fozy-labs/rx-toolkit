@@ -1,4 +1,4 @@
-import React from 'react';
+import { useEffect, useState } from 'react';
 import { createApi } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Divider } from '@heroui/react';
@@ -101,8 +101,8 @@ const dataResource = api.createResource<void, { message: string; queryNum: numbe
 });
 
 function useLogEntries() {
-    const [entries, setEntries] = React.useState<LogEntry[]>(() => logBus.getEntries());
-    React.useEffect(() => logBus.subscribe(setEntries), []);
+    const [entries, setEntries] = useState<LogEntry[]>(() => logBus.getEntries());
+    useEffect(() => logBus.subscribe(setEntries), []);
     return entries;
 }
 

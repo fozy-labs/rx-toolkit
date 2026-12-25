@@ -1,4 +1,4 @@
-import React from "react";
+import { useMemo } from "react";
 
 import { useIsomorphicLayoutEffect } from "@/common/react";
 import { Signal } from "@/signals";
@@ -289,7 +289,7 @@ export function useInfiniteResource<TArgs, TItem, TError = unknown>(
 
   // One store per feed identity (see the class doc). Keyed by the serialized
   // args, not their identity: an inline literal is a new object every render.
-  const store = React.useMemo(
+  const store = useMemo(
     () => new InfiniteFeedStore<TArgs, TItem, TError>(resource, initialArgs),
     // `initialArgs` is represented by `key`.
     [resource, key],
@@ -302,5 +302,5 @@ export function useInfiniteResource<TArgs, TItem, TError = unknown>(
 
   const pages = useSignal(store.pagesState$);
 
-  return React.useMemo(() => store.buildState(pages), [store, pages]);
+  return useMemo(() => store.buildState(pages), [store, pages]);
 }

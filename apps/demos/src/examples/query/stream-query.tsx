@@ -1,7 +1,7 @@
 import { createApi } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Chip, Divider, Tab, Tabs } from '@heroui/react';
-import React from 'react';
+import { useState } from 'react';
 import { map, take, timer } from 'rxjs';
 
 const api = createApi({
@@ -37,7 +37,7 @@ const priceFeed = api.createResource({
 const TOTAL_TICKS = 15;
 
 export function Base() {
-    const [symbol, setSymbol] = React.useState('BTC');
+    const [symbol, setSymbol] = useState('BTC');
     const state = priceFeed.useResource({ symbol });
 
     const isLive = state.data != null && state.data.tick < TOTAL_TICKS;

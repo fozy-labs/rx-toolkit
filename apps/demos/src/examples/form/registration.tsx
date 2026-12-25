@@ -1,4 +1,3 @@
-import React from 'react';
 import { z } from 'zod';
 import { createApi, unstable_FormSignal as FormSignal, type FieldNode } from '@fozy-labs/rx-toolkit';
 import { unstable_formsReactPlugin, useSignal } from '@fozy-labs/rx-toolkit/react';

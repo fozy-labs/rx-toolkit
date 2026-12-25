@@ -1,4 +1,3 @@
-import React from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import { Navbar, NavbarBrand, NavbarContent, NavbarItem } from '@heroui/react';
 import { reduxDevtools, DefaultOptions } from "@fozy-labs/rx-toolkit";

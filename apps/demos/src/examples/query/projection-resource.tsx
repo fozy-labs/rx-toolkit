@@ -1,7 +1,7 @@
 import { createApi, Signal } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin, useSignal } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Checkbox, Chip, Divider } from '@heroui/react';
-import React from 'react';
+import { useMemo, useState } from 'react';
 import { fetches } from "../../utils/fetches";
 
 const api = createApi({
@@ -37,8 +37,8 @@ const TEAM = [
 ];
 
 export function Base() {
-    const [selected, setSelected] = React.useState<number[]>([1, 2, 3]);
-    const ids = React.useMemo(() => [...selected].sort((a, b) => a - b), [selected]);
+    const [selected, setSelected] = useState<number[]>([1, 2, 3]);
+    const ids = useMemo(() => [...selected].sort((a, b) => a - b), [selected]);
 
     const state = usersProjection.useResource(ids);
     const log = useSignal(requestLog$);

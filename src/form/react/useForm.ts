@@ -1,4 +1,4 @@
-import React from "react";
+import { useRef } from "react";
 
 import { useConstant } from "@/common/react/useConstant";
 import { useIsomorphicLayoutEffect } from "@/common/react/useIsomorphicLayoutEffect";
@@ -53,8 +53,8 @@ export function useForm(definition: object, init: Init | undefined, options: Use
     definition,
     key: init?.key,
   }));
-  const appliedRef = React.useRef<Init>(init ?? {});
-  const warnedRef = React.useRef({ definition: false, key: false });
+  const appliedRef = useRef<Init>(init ?? {});
+  const warnedRef = useRef({ definition: false, key: false });
   const { form } = created;
 
   // Only for the re-render at idle; the effect reads the phase itself.

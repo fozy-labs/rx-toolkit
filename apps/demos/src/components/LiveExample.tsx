@@ -1,4 +1,5 @@
-import React from 'react';
+import * as React from 'react';
+import { Component, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { LiveEditor, LiveError, LivePreview, LiveProvider } from 'react-live';
 import { themes } from 'prism-react-renderer';
 import { Computed, createApi, CURRENT_SNAPSHOT_VERSION, Effect, LocalSignal, LocalState, Signal, SKIP, State, unstable_FormSignal as FormSignal, unstable_KeyedSignal, unstable_ProxySignal as ProxySignal } from '@fozy-labs/rx-toolkit';
@@ -53,8 +54,8 @@ export function LiveExample({
     noInline = true,
     title,
 }: PlaygroundProps) {
-    const initialCode = React.useMemo(() => processExample(dryInitialCode).trim(), [dryInitialCode]);
-    const [code, setCode] = React.useState(initialCode);
+    const initialCode = useMemo(() => processExample(dryInitialCode).trim(), [dryInitialCode]);
+    const [code, setCode] = useState(initialCode);
 
     const defaultScope = {
         Button,
@@ -65,6 +66,7 @@ export function LiveExample({
         Checkbox,
         Chip,
         cn,
+        Component,
         Computed,
         createApi,
         CURRENT_SNAPSHOT_VERSION,
@@ -77,6 +79,7 @@ export function LiveExample({
         LocalSignal,
         LocalState,
         map,
+        memo,
         React,
         reactHooksPlugin,
         scan,
@@ -89,6 +92,7 @@ export function LiveExample({
         startWith,
         State,
         Subject,
+        Suspense,
         Switch,
         Tab,
         Tabs,
@@ -98,8 +102,12 @@ export function LiveExample({
         unstable_KeyedSignal,
         ProxySignal,
         useCommand,
+        useEffect,
+        useMemo,
+        useRef,
         useResource,
         useSignal,
+        useState,
         z,
         ...scope
     };

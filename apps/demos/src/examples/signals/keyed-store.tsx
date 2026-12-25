@@ -1,4 +1,4 @@
-import React from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { Signal, unstable_KeyedSignal } from "@fozy-labs/rx-toolkit";
 import { useSignal } from "@fozy-labs/rx-toolkit/react";
 import { Button, Card, CardBody, CardHeader, Chip } from "@heroui/react";
@@ -30,14 +30,14 @@ const addItem = () => {
 };
 
 // React.memo + подписка на один ключ => на «+1» перерисовывается ровно одна строка.
-const Row = React.memo(function Row({ id }: { id: string }) {
+const Row = memo(function Row({ id }: { id: string }) {
     // Каждая строка подписана РОВНО на свой ключ через Computed(get$),
     // поэтому обновление одного ключа не будит соседей.
-    const item$ = React.useMemo(() => Signal.compute(() => cart.get$(id)), [id]);
-    React.useEffect(() => () => item$.dispose(), [item$]);
+    const item$ = useMemo(() => Signal.compute(() => cart.get$(id)), [id]);
+    useEffect(() => () => item$.dispose(), [item$]);
     const item = useSignal(item$);
 
-    const renders = React.useRef(0);
+    const renders = useRef(0);
     renders.current += 1;
 
     if (!item) return null;

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
+import { Component, Fragment, Suspense, createElement, startTransition, useState } from "react";
 import { throwError, type Observable } from "rxjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +12,7 @@ import {
 } from "@/__tests__/helpers/render-stream";
 import { createApi } from "@/query/api/createApi";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
+import type { ReactNode } from "react";
 import type { TResourceOptions, TSuspenseResourceState } from "@/query/types";
 import { useSignal } from "@/react";
 import { Signal } from "@/signals";
@@ -38,7 +39,7 @@ function defer<T>(): Deferred<T> {
     return { promise, resolve, reject };
 }
 
-const h = React.createElement;
+const h = createElement;
 
 type TUser = { id: number; name: string };
 type TArgs = { id: number };
@@ -77,10 +78,10 @@ async function settleCall(calls: Deferred<TUser>[], index: number, outcome: TUse
 }
 
 /** Minimal Error Boundary that renders a fallback element once it catches. */
-class ErrorBoundary extends React.Component<
+class ErrorBoundary extends Component<
     {
-        fallback: React.ReactNode | ((error: unknown) => React.ReactNode);
-        children?: React.ReactNode;
+        fallback: ReactNode | ((error: unknown) => ReactNode);
+        children?: ReactNode;
     },
     { error: unknown }
 > {
@@ -103,11 +104,11 @@ function suspenseFallback(testId: string) {
 }
 
 /** Error Boundary → Suspense → children, so both escape hatches are observable. */
-function shell(children: React.ReactNode) {
+function shell(children: ReactNode) {
     return h(
         ErrorBoundary,
         { fallback: h("span", { "data-testid": "boundary" }, "boom") },
-        h(React.Suspense, { fallback: suspenseFallback("fallback") }, children),
+        h(Suspense, { fallback: suspenseFallback("fallback") }, children),
     );
 }
 
@@ -137,7 +138,7 @@ describe("useSuspenseResource", () => {
             return h("span", { "data-testid": "name" }, data.name);
         }
 
-        render(h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+        render(h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
 
         expect(screen.getByTestId("fallback")).toBeTruthy();
         expect(screen.queryByTestId("name")).toBeNull();
@@ -169,7 +170,7 @@ describe("useSuspenseResource", () => {
             h(
                 ErrorBoundary,
                 { fallback: h("span", { "data-testid": "boundary" }, "boom") },
-                h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)),
+                h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)),
             ),
         );
 
@@ -200,7 +201,7 @@ describe("useSuspenseResource", () => {
         }
 
         await act(async () => {
-            render(h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+            render(h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
         });
 
         expect(screen.queryByTestId("fallback")).toBeNull();
@@ -228,7 +229,7 @@ describe("useSuspenseResource", () => {
         }
 
         await act(async () => {
-            render(h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+            render(h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
         });
 
         // The marked data rendered without a fallback, already as the re-query
@@ -300,9 +301,9 @@ describe("useSuspenseResource", () => {
         }
 
         function App() {
-            const [id, set] = React.useState(1);
+            const [id, set] = useState(1);
             setId = set;
-            return h(React.Suspense, { fallback: suspenseFallback("fallback") }, withSlowSiblings(h(View, { id }), id));
+            return h(Suspense, { fallback: suspenseFallback("fallback") }, withSlowSiblings(h(View, { id }), id));
         }
 
         render(h(App));
@@ -310,7 +311,7 @@ describe("useSuspenseResource", () => {
 
         await outsideAct(async () => {
             renders = 0;
-            React.startTransition(() => setId(2));
+            startTransition(() => setId(2));
             await sleep(100);
 
             // Stale data stays on screen while the new args load (SWR).
@@ -354,7 +355,7 @@ describe("useSuspenseResource — a short retentionTime", () => {
             const { queryFn, View } = setupShortRetention(retentionTime);
 
             await outsideAct(async () => {
-                render(h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+                render(h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
                 await sleep(800);
             });
 
@@ -369,7 +370,7 @@ describe("useSuspenseResource — a short retentionTime", () => {
         await outsideAct(async () => {
             render(
                 h(
-                    React.Suspense,
+                    Suspense,
                     { fallback: suspenseFallback("fallback") },
                     h(View),
                     ...Array.from({ length: 6 }, (_, i) => h(Slow, { key: i, value: 1 })),
@@ -395,7 +396,7 @@ describe("useSuspenseResource — a short retentionTime", () => {
             const { resource, queryFn, View } = setupShortRetention(0);
 
             await outsideAct(async () => {
-                render(h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+                render(h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
                 await sleep(30);
                 await shortHold(resource);
                 await sleep(800);
@@ -419,7 +420,7 @@ describe("useSuspenseResource — a short retentionTime", () => {
         }
         const fallback = vi.fn((_error: unknown) => h("span", { "data-testid": "boundary" }, "boom"));
         const tree = (key: number) =>
-            h(ErrorBoundary, { key, fallback }, h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+            h(ErrorBoundary, { key, fallback }, h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
         const { rerender } = render(tree(0));
         await settleCall(calls, 0, failure);
         expect(fallback.mock.lastCall?.[0]).toBe(failure);
@@ -475,7 +476,7 @@ describe("useSuspenseResource — a retained failure across an Error Boundary re
             );
 
             render(
-                h(ErrorBoundary, { fallback }, h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View))),
+                h(ErrorBoundary, { fallback }, h(Suspense, { fallback: suspenseFallback("fallback") }, h(View))),
             );
             expect(screen.getByTestId("fallback")).toBeTruthy();
             expect(queryFn).not.toHaveBeenCalled();
@@ -511,7 +512,7 @@ describe("useSuspenseResource — a retained failure across an Error Boundary re
                 withSlowSiblings(h("span", { "data-testid": "boundary" }, "boom"), 0),
             );
             await stream.render(
-                h(ErrorBoundary, { fallback }, h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View))),
+                h(ErrorBoundary, { fallback }, h(Suspense, { fallback: suspenseFallback("fallback") }, h(View))),
             );
             const initial = await stream.takeRender({ timeout: COMMIT_TIMEOUT });
             expect(initial.withinDOM().queryByTestId("fallback")).not.toBeNull();
@@ -544,7 +545,7 @@ describe("useSuspenseResource — a retained failure across an Error Boundary re
         }
         const fallback = vi.fn(() => h("span", { "data-testid": "boundary" }, "boom"));
         const tree = (key: number) =>
-            h(ErrorBoundary, { key, fallback }, h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
+            h(ErrorBoundary, { key, fallback }, h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)));
         const view = render(tree(0));
         await settleCall(calls, 0, failure);
         expect(fallback).toHaveBeenLastCalledWith(failure);
@@ -584,7 +585,7 @@ describe("useSuspenseResource — a retained failure across an Error Boundary re
             }
         }
         function App({ onReset }: { onReset: () => void }) {
-            const [key, setKey] = React.useState(0);
+            const [key, setKey] = useState(0);
             const reset = () => {
                 onReset();
                 setKey(key + 1);
@@ -593,7 +594,7 @@ describe("useSuspenseResource — a retained failure across an Error Boundary re
             return h(
                 ErrorBoundary,
                 { key, fallback },
-                h(React.Suspense, { fallback: suspenseFallback("fallback") }, h(View)),
+                h(Suspense, { fallback: suspenseFallback("fallback") }, h(View)),
             );
         }
         render(h(App, { onReset: () => resource.invalidate(args) }));
@@ -634,7 +635,7 @@ describe("useSuspenseResource — render stays pure", () => {
             return h("span", { "data-testid": "name" }, data.name);
         }
         function App({ show }: { show: boolean }) {
-            return h(React.Fragment, null, h(Indicator), show ? shell(h(View)) : null);
+            return h(Fragment, null, h(Indicator), show ? shell(h(View)) : null);
         }
 
         const view = render(h(App, { show: false }));
@@ -662,12 +663,12 @@ describe("useSuspenseResource — render stays pure", () => {
             resource.useSuspenseResource({ id: 1 });
             return null;
         }
-        function Blocker(): React.ReactNode {
+        function Blocker(): ReactNode {
             // A sibling suspends forever: the render of View is never committed
             throw new Promise<void>(() => {});
         }
 
-        const view = render(h(React.Suspense, { fallback: null }, h(View), h(Blocker)));
+        const view = render(h(Suspense, { fallback: null }, h(View), h(Blocker)));
         await act(async () => {
             await flushMicrotasks();
         });

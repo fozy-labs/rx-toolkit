@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
+import { Component, Fragment, Suspense, createElement, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { outsideAct, sleep, withSlowSiblings } from "@/__tests__/helpers/concurrent-react";
@@ -12,6 +12,7 @@ import {
 import { createApi } from "@/query/api/createApi";
 import { SKIP } from "@/query/constants";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
+import type { ComponentProps, ReactNode } from "react";
 import type { TResourceOptions } from "@/query/types";
 import { useSuspenseResource } from "@/react";
 
@@ -37,7 +38,7 @@ function defer<T>(): Deferred<T> {
     return { promise, resolve, reject };
 }
 
-const h = React.createElement;
+const h = createElement;
 
 type TUser = { id: number; name: string };
 type TStats = { posts: number };
@@ -74,8 +75,8 @@ async function flush(fn?: () => void): Promise<void> {
     });
 }
 
-class ErrorBoundary extends React.Component<
-    { fallback: React.ReactNode | ((error: unknown) => React.ReactNode); children?: React.ReactNode },
+class ErrorBoundary extends Component<
+    { fallback: ReactNode | ((error: unknown) => ReactNode); children?: ReactNode },
     { error: unknown }
 > {
     state: { error: unknown } = { error: null };
@@ -93,13 +94,13 @@ class ErrorBoundary extends React.Component<
 }
 
 function shell(
-    children: React.ReactNode,
-    fallback: React.ComponentProps<typeof ErrorBoundary>["fallback"] = h("span", { "data-testid": "boundary" }, "boom"),
+    children: ReactNode,
+    fallback: ComponentProps<typeof ErrorBoundary>["fallback"] = h("span", { "data-testid": "boundary" }, "boom"),
 ) {
     return h(
         ErrorBoundary,
         { fallback },
-        h(React.Suspense, { fallback: h("span", { "data-testid": "fallback" }, "loading") }, children),
+        h(Suspense, { fallback: h("span", { "data-testid": "fallback" }, "loading") }, children),
     );
 }
 
@@ -198,7 +199,7 @@ describe("useSuspenseResources", () => {
             h(
                 Catch,
                 { fallback: h("span", { "data-testid": "boundary" }, "boom") },
-                h(React.Suspense, { fallback: h("span", { "data-testid": "fallback" }, "loading") }, h(Card)),
+                h(Suspense, { fallback: h("span", { "data-testid": "fallback" }, "loading") }, h(Card)),
             ),
         );
         await flush();
@@ -275,13 +276,13 @@ describe("useSuspenseResources", () => {
             }
         }
         function App() {
-            const [key, setKey] = React.useState(0);
+            const [key, setKey] = useState(0);
             const reset = () => {
                 stats.invalidate(args);
                 setKey(key + 1);
             };
             return h(
-                React.Fragment,
+                Fragment,
                 { key },
                 shell(h(Card), () => h("button", { onClick: reset }, "Reset")),
             );

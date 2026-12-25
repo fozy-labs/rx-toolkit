@@ -1,7 +1,7 @@
 import { createApi } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Chip, Divider, Spinner } from '@heroui/react';
-import React from 'react';
+import { useMemo } from 'react';
 import { fetches } from '../../utils/fetches';
 
 const api = createApi({
@@ -35,7 +35,7 @@ function pageIds(page: number): number[] {
 }
 
 export function Base() {
-    const firstPage = React.useMemo(() => pageIds(0), []);
+    const firstPage = useMemo(() => pageIds(0), []);
     const feed = postsProjection.useInfiniteResource(firstPage);
 
     const loadedCount = feed.data?.length ?? 0;

@@ -1,5 +1,5 @@
 import type { AnyGroupDef, FormContext, FormInit, FormsPluginHKT, InitializeOptions } from "../types";
-import type React from "react";
+import type { FC, ReactNode } from "react";
 
 /** Options of `useForm`. */
 export interface UseFormOptions {
@@ -20,7 +20,7 @@ export interface FormReactInstanceMembers {
    * `<form.Provide>` puts the instance into the context of its definition, for
    * `Definition.useFormContext()`. One component per instance, created on the first read.
    */
-  readonly Provide: React.FC<{ children?: React.ReactNode }>;
+  readonly Provide: FC<{ children?: ReactNode }>;
 }
 
 /**

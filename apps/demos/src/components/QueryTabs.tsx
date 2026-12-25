@@ -1,11 +1,12 @@
-import React from "react";
+import { useState } from "react";
+import type { PropsWithChildren } from "react";
 import { Tabs } from "@heroui/react";
 
 /** The key `Tabs` reports: `@react-types/shared` is not a dependency of the demos. */
 type Key = string | number;
 
-export function QueryTabs({ children }: React.PropsWithChildren) {
-    const [activeTab, setActiveTab] = React.useState<string | undefined>(() => {
+export function QueryTabs({ children }: PropsWithChildren) {
+    const [activeTab, setActiveTab] = useState<string | undefined>(() => {
         const queryParams = new URLSearchParams(window.location.search);
         return queryParams.get('tab') ?? undefined;
     });

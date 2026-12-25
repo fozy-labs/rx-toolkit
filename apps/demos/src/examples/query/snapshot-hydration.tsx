@@ -1,4 +1,4 @@
-import React from 'react';
+import { useState } from 'react';
 import { createApi, CURRENT_SNAPSHOT_VERSION, type TApiSnapshot } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Card, CardBody, CardHeader, Divider } from '@heroui/react';
@@ -65,7 +65,7 @@ const productsResource = api.createResource<void, ProductList>({
 
 export function Base() {
     const state = productsResource.useResource();
-    const [currentFetchCount] = React.useState(() => fetchCount);
+    const [currentFetchCount] = useState(() => fetchCount);
 
     return (
         <Card>

@@ -1,4 +1,5 @@
-import React from 'react';
+import { Component, Suspense, useState } from 'react';
+import type { ReactNode } from 'react';
 import { createApi } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin } from '@fozy-labs/rx-toolkit/react';
 import { Button, Card, CardBody, CardHeader, Divider, Spinner } from '@heroui/react';
@@ -36,10 +37,10 @@ const userResource = api.createResource({
 // Error Boundary ловит ошибку, которую useSuspenseResource бросает при провале запроса.
 interface BoundaryProps {
     onRetry: () => void;
-    children?: React.ReactNode;
+    children?: ReactNode;
 }
 
-class ProfileErrorBoundary extends React.Component<BoundaryProps, { error: Error | null }> {
+class ProfileErrorBoundary extends Component<BoundaryProps, { error: Error | null }> {
     state: { error: Error | null } = { error: null };
 
     static getDerivedStateFromError(error: Error) {
@@ -81,7 +82,7 @@ function ProfileCard({ id }: { id: number }) {
 }
 
 export function Base() {
-    const [id, setId] = React.useState(1);
+    const [id, setId] = useState(1);
 
     return (
         <Card>
@@ -107,7 +108,7 @@ export function Base() {
                   чтобы пойманная ошибка не «залипала» при переключении.
                 */}
                 <ProfileErrorBoundary key={id} onRetry={() => setId(1)}>
-                    <React.Suspense
+                    <Suspense
                         fallback={
                             <div className="flex justify-center py-8">
                                 <Spinner label="Загрузка профиля..." />
@@ -115,7 +116,7 @@ export function Base() {
                         }
                     >
                         <ProfileCard id={id} />
-                    </React.Suspense>
+                    </Suspense>
                 </ProfileErrorBoundary>
 
                 <Divider />

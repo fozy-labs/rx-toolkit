@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import React from "react";
+import { Activity, createElement, startTransition, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { flushMicrotasks } from "@/__tests__/helpers/async-helpers";
@@ -9,7 +9,7 @@ import { SKIP } from "@/query/constants";
 import { reactHooksPlugin } from "@/query/react/ReactHooksPlugin";
 import type { TResourceSwrState } from "@/query/types";
 
-const h = React.createElement;
+const h = createElement;
 
 // ==================== Helpers ====================
 
@@ -279,7 +279,7 @@ describe("useResource", () => {
             return null;
         }
         const app = (mode: "visible" | "hidden", tick: number) =>
-            h(React.Activity, { mode, children: h(Probe, { tick }) });
+            h(Activity, { mode, children: h(Probe, { tick }) });
 
         const view = render(app("visible", 0));
         await settle();
@@ -348,7 +348,7 @@ describe("useResource", () => {
         }
 
         function App() {
-            const [id, set] = React.useState(1);
+            const [id, set] = useState(1);
             setId = set;
             return withSlowSiblings(h(View, { id }), id);
         }
@@ -358,7 +358,7 @@ describe("useResource", () => {
 
         await outsideAct(async () => {
             renders = 0;
-            React.startTransition(() => setId(2));
+            startTransition(() => setId(2));
             await sleep(300);
         });
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import { useState } from 'react';
 import { z } from 'zod';
 import { createApi, unstable_FormSignal as FormSignal, type FieldNode } from '@fozy-labs/rx-toolkit';
 import { reactHooksPlugin, unstable_formsReactPlugin, useSignal } from '@fozy-labs/rx-toolkit/react';
@@ -127,7 +127,7 @@ function ProfileEditor({ id }: { id: string }) {
 }
 
 export function Base() {
-    const [id, setId] = React.useState('1');
+    const [id, setId] = useState('1');
     return (
         <div className="flex flex-col gap-3">
             <Tabs selectedKey={id} onSelectionChange={(key) => setId(String(key))}>

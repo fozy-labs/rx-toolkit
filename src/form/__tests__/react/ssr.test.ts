@@ -1,6 +1,6 @@
 // @vitest-environment node
 // "React", SSR: a form renders on the server with the values of its `state`.
-import React from "react";
+import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { z } from "zod";
 
@@ -9,7 +9,7 @@ import { unstable_formsReactPlugin, useSignal } from "@/react";
 
 import { unstable_FormSignal as FormSignal } from "../../index";
 
-const h = React.createElement;
+const h = createElement;
 
 describe("SSR", () => {
     it("renders a form on the server", () => {

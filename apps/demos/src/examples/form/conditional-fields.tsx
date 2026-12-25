@@ -1,4 +1,4 @@
-import React from 'react';
+import { useState } from 'react';
 import { z } from 'zod';
 import { unstable_FormSignal as FormSignal, type FieldNode } from '@fozy-labs/rx-toolkit';
 import { useSignal } from '@fozy-labs/rx-toolkit/react';
@@ -42,7 +42,7 @@ function TextField({ field, label }: { field: FieldNode<string>; label: string }
 }
 
 export function Base() {
-    const [form] = React.useState(() => FormSignal.state(PayerForm));
+    const [form] = useState(() => FormSignal.state(PayerForm));
     const kind = useSignal(form.fields.kind$);
     const company = useSignal(form.fields.company$);
     const root = useSignal(form.state$);

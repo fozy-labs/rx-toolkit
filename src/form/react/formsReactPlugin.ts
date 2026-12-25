@@ -1,4 +1,4 @@
-import React from "react";
+import { createContext, createElement, useContext } from "react";
 
 import { unstable_FormsPlugin } from "../formsPlugin";
 
@@ -6,16 +6,17 @@ import { useForm } from "./useForm";
 
 import type { FormsPluginOptions } from "../types";
 import type { FormsReactPluginHKT } from "./types";
+import type { Context, FC, ReactNode } from "react";
 
-type ProvideComponent = React.FC<{ children?: React.ReactNode }>;
+type ProvideComponent = FC<{ children?: ReactNode }>;
 
 /** One React context per definition: `Provide` of its instances writes it, `useFormContext` reads it. */
-const contexts = new WeakMap<object, React.Context<object | null>>();
+const contexts = new WeakMap<object, Context<object | null>>();
 
-function contextOf(definition: object): React.Context<object | null> {
+function contextOf(definition: object): Context<object | null> {
   let context = contexts.get(definition);
   if (!context) {
-    context = React.createContext<object | null>(null);
+    context = createContext<object | null>(null);
     contexts.set(definition, context);
   }
   return context;
@@ -29,7 +30,7 @@ function formLabel(definition: object): string {
 function createProvide(definition: object, instance: object): ProvideComponent {
   const Context = contextOf(definition);
   const Provide: ProvideComponent = ({ children }) =>
-    React.createElement(Context.Provider, { value: instance }, children);
+    createElement(Context.Provider, { value: instance }, children);
   Provide.displayName = `Provide(${(definition as { name?: string }).name ?? "form"})`;
   return Provide;
 }
@@ -48,7 +49,7 @@ export class unstable_FormsReactPlugin<TError = unknown> extends unstable_FormsP
     return {
       useForm: (init?: object, options?: object) => useForm(definition, init, options),
       useFormContext: () => {
-        const form = React.useContext(contextOf(definition));
+        const form = useContext(contextOf(definition));
         if (form === null) {
           throw new Error(
             `useFormContext() of ${formLabel(definition)} is called outside its <form.Provide>: `
