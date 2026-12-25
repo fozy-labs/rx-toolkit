@@ -1,6 +1,4 @@
-import { useState } from "react";
-
-import { useIsomorphicLayoutEffect } from "@/common/react";
+import { useConstant, useIsomorphicLayoutEffect } from "@/common/react";
 import { useSignalWithServerSnapshot } from "@/signals/react/useSignalWithServerSnapshot";
 
 import { SKIP } from "../constants";
@@ -15,7 +13,7 @@ export function useResourceSwr<TArgs, TData, TError>(
     ? SKIP
     : resource.serialize(args as TArgsOrKeyed<TArgs>);
 
-  const [swr] = useState(() => resource.createSwr());
+  const swr = useConstant(() => resource.createSwr(), [resource]);
 
   useIsomorphicLayoutEffect(() => {
     swr.switch(args);

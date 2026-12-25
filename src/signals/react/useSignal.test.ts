@@ -6,7 +6,7 @@ import { concat, defer, map, of, timer } from "rxjs";
 
 import { Batcher } from "@/signals/base/Batcher";
 import { Signal } from "@/signals/signals/Signal";
-import type { StateSignal } from "@/signals/types";
+import type { ReadonlySignal, StateSignal } from "@/signals/types";
 
 import { flushMicrotasks } from "../../__tests__/helpers/async-helpers";
 
@@ -72,6 +72,52 @@ describe("useSignal", () => {
         // Unobserved: a write leaves a lazy computed alone
         source.set(3);
         expect(computeFn).not.toHaveBeenCalled();
+    });
+
+    describe("several components reading one signal", () => {
+        it("reads the signal once per write, however many components show it", () => {
+            const source = Signal.state(0);
+            const read = vi.fn(() => source());
+            const signal: ReadonlySignal<number> = Object.assign(read, {
+                obs: source.obs,
+                get: read,
+                peek: () => source.peek(),
+            });
+            function Display() {
+                return createElement("i", null, useSignal(signal));
+            }
+            const { container } = render(
+                createElement(Fragment, null, createElement(Display), createElement(Display), createElement(Display)),
+            );
+            read.mockClear();
+
+            act(() => source.set(1));
+
+            expect(container.textContent).toBe("111");
+            expect(read).toHaveBeenCalledTimes(1);
+        });
+
+        it("keeps the signal observed until the last of them unmounts, and observes it again after a remount", () => {
+            const source = Signal.state(1);
+            const computeFn = vi.fn(() => source() * 10);
+            const signal = Signal.compute(computeFn);
+            const first = renderHook(() => useSignal(signal));
+            const second = renderHook(() => useSignal(signal));
+
+            first.unmount();
+            act(() => source.set(2));
+            expect(second.result.current).toBe(20);
+
+            second.unmount();
+            computeFn.mockClear();
+            source.set(3);
+            expect(computeFn).not.toHaveBeenCalled();
+
+            const third = renderHook(() => useSignal(signal));
+            expect(third.result.current).toBe(30);
+            act(() => source.set(4));
+            expect(third.result.current).toBe(40);
+        });
     });
 
     it("resubscribes when signal reference changes", async () => {

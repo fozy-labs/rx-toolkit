@@ -1,26 +1,26 @@
-import { useRef } from "react";
+import { useState } from "react";
 
-type ResultBox<T> = { v: T };
+interface Box<T> {
+  readonly deps: readonly unknown[];
+  result: { v: T } | null;
+}
 
-/**
- * Hook like useMemo, but without unloading.
- */
-export function useConstant<T>(fn: () => T, deps: any[] = []): T {
-  const ref = useRef<ResultBox<T> | null>(null);
-  const depsRef = useRef<any[] | null>(null);
+const NO_DEPS: readonly unknown[] = [];
 
-  if (ref.current === null) {
-    ref.current = { v: fn() };
+function isSameDeps(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((dep, i) => Object.is(dep, b[i]));
+}
+
+export function useConstant<T>(fn: () => T, deps: readonly unknown[] = NO_DEPS): T {
+  const [current, setBox] = useState<Box<T>>(() => ({ deps, result: null }));
+
+  let box = current;
+  if (!isSameDeps(box.deps, deps)) {
+    box = { deps, result: null };
+    setBox(box);
   }
 
-  if (depsRef.current === null) {
-    depsRef.current = deps;
-  }
-
-  if (depsRef.current.some((d, i) => d !== deps[i])) {
-    ref.current = { v: fn() };
-    depsRef.current = deps;
-  }
-
-  return ref.current.v;
+  // Not in the state initializer: StrictMode calls that twice.
+  box.result ??= { v: fn() };
+  return box.result.v;
 }

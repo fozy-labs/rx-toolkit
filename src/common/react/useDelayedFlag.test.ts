@@ -90,6 +90,28 @@ describe("useDelayedFlag", () => {
         expect(result.current).toEqual([false, false]);
     });
 
+    it("with delay zero, a flag active on mount is shown from the first render and held from then", () => {
+        vi.useFakeTimers();
+        const rendered: Array<[boolean, boolean]> = [];
+        const { result, rerender } = renderHook(
+            ({ value }) => {
+                const output = useDelayedFlag(value, { delay: 0, minDuration: 100 });
+                rendered.push(output);
+                return output;
+            },
+            { initialProps: { value: true } },
+        );
+        expect(rendered[0]).toEqual([true, false]);
+
+        act(() => vi.advanceTimersByTime(40));
+        rerender({ value: false });
+        expect(result.current).toEqual([true, true]);
+        act(() => vi.advanceTimersByTime(59));
+        expect(result.current).toEqual([true, true]);
+        act(() => vi.advanceTimersByTime(1));
+        expect(result.current).toEqual([false, false]);
+    });
+
     it("does not restart active timers when options change", () => {
         vi.useFakeTimers();
         const { result, rerender } = renderHook(
