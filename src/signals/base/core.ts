@@ -387,8 +387,8 @@ function readsLiveSource(target: Consumer): boolean {
  * A read-only `needsToRecompute` for a cold computed read inside a batch:
  * true when every source is exactly as the last committed computation left
  * it. A computed source is unchanged when its committed version stands and
- * its own in-batch read still yields the committed value (a batch change
- * that recomputes to an equal value is no change); any other producer is
+ * its own in-batch read still yields the committed value or error (a batch
+ * change that recomputes to an equal value is no change); any other producer is
  * checked the way `needsToRecompute` checks it. The node is marked RUNNING
  * like `_refresh` does, so a dependency cycle reads it back as still
  * computing instead of recursing.
@@ -406,15 +406,17 @@ function unchangedInBatch<T>(target: ComputedNode<T>): boolean {
           unchanged = false;
           break;
         }
-        let value: unknown;
+        let outcome: unknown;
         let failed = false;
         try {
-          value = node.peek();
-        } catch {
-          // An erroring or cycling source counts as changed.
+          outcome = node.peek();
+        } catch (error) {
+          outcome = error;
           failed = true;
         }
-        if (failed || (node._flags & HAS_ERROR) !== 0 || !Object.is(value, node._value)) {
+        // A cycle throws an error of its own each time: it counts as changed.
+        const hasError = (node._flags & HAS_ERROR) !== 0;
+        if (failed !== hasError || !Object.is(outcome, hasError ? node._error : node._value)) {
           unchanged = false;
           break;
         }
@@ -1053,10 +1055,12 @@ export class ComputedNode<T> extends Producer implements Evaluator, ObsSource<T>
       || draining
     ) {
       if ((flags & TRACKING) === 0 && !flushing && !draining) {
-        // Still valid: nothing was written since it computed (an error or
-        // a RETRY mark is recomputed, as a real read would retry it).
-        if ((flags & (OUTDATED | RETRY | HAS_ERROR)) === 0) {
+        // Still valid: nothing was written since it computed (a RETRY mark
+        // or a cycle error is recomputed, as a real read would retry it).
+        const hasError = (flags & HAS_ERROR) !== 0;
+        if ((flags & (OUTDATED | RETRY)) === 0 && !(hasError && this._error instanceof SignalCycleError)) {
           if (this._globalVersion === globalVersion) {
+            if (hasError) throw this._error;
             return this._value as T;
           }
           // A write that did not mark this node still bumped the
@@ -1064,6 +1068,7 @@ export class ComputedNode<T> extends Producer implements Evaluator, ObsSource<T>
           // recomputing, and stamp the read as a validation.
           if (this._version !== 0 && unchangedInBatch(this)) {
             this._globalVersion = globalVersion;
+            if (hasError) throw this._error;
             return this._value as T;
           }
         }
@@ -1125,10 +1130,13 @@ export class ComputedNode<T> extends Producer implements Evaluator, ObsSource<T>
       this._flags = flags;
       return false;
     }
-    // An error is kept only while observed: a cold read and the first observer retry it.
+    // An error is kept like a value. Only a cycle error is computed again
+    // while cold, so that its chain starts at the node that was read.
     const retry
-      = (flags & (RETRY | HAS_ERROR)) !== 0
-        && ((flags & RETRY) !== 0 || (flags & (TRACKING | NEWLY_OBSERVED)) !== TRACKING);
+      = (flags & RETRY) !== 0
+        || ((flags & HAS_ERROR) !== 0
+          && (flags & (TRACKING | NEWLY_OBSERVED)) !== TRACKING
+          && this._error instanceof SignalCycleError);
     // The first observer checks the sources even if nothing was written: they
     // became observed with this node and may have to link their own anew.
     const newlyObserved = (flags & NEWLY_OBSERVED) !== 0;

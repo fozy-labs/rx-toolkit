@@ -3,7 +3,7 @@ import { retry, take } from "rxjs";
 import { SharedOptions } from "@/common/options/SharedOptions";
 import type { DisposableSignal } from "@/signals/types";
 
-import { SignalCycleError } from "../base";
+import { Batcher, SignalCycleError } from "../base";
 
 import { Computed } from "./Computed";
 import { LocalSignal } from "./LocalSignal";
@@ -315,12 +315,13 @@ describe("Computed", () => {
             expect(caughtError.message).toContain("compute-error");
         });
 
-        it("after error, new subscription retries computation", () => {
-            let shouldThrow = true;
-            const c = Computed.create(() => {
-                if (shouldThrow) throw new Error("fail");
+        it("after an error, a new subscription gets it until a dependency changes, then the value", () => {
+            const shouldThrow = Signal.state(true);
+            const computeFn = vi.fn(() => {
+                if (shouldThrow()) throw new Error("fail");
                 return 42;
             });
+            const c = Computed.create(computeFn);
 
             let error1: any;
             c.obs.subscribe({
@@ -331,7 +332,12 @@ describe("Computed", () => {
             });
             expect(error1).toBeDefined();
 
-            shouldThrow = false;
+            const again = vi.fn();
+            c.obs.subscribe({ error: again });
+            expect(again).toHaveBeenCalledExactlyOnceWith(error1);
+            expect(computeFn).toHaveBeenCalledOnce();
+
+            shouldThrow.set(false);
             const values: (number | symbol)[] = [];
             const sub = c.obs.subscribe((v: number | symbol) => values.push(v));
             expect(values).toEqual([42]);
@@ -399,6 +405,77 @@ describe("Computed", () => {
             expect(computeFn).not.toHaveBeenCalled();
 
             eff.unsubscribe();
+        });
+
+        describe("without subscribers", () => {
+            function createThrowing() {
+                const source = Signal.state(-1);
+                const computeFn = vi.fn(() => {
+                    if (source() < 0) throw new Error("negative");
+                    return source();
+                });
+                return { source, computeFn, c: Computed.create(computeFn) };
+            }
+            const errorOf = (read: () => unknown) => {
+                try {
+                    read();
+                } catch (error) {
+                    return error;
+                }
+                throw new Error("expected a throw");
+            };
+
+            it("keeps the error until a dependency changes, whatever else is written", () => {
+                const { source, computeFn, c } = createThrowing();
+                const unrelated = Signal.state(0);
+
+                const first = errorOf(() => c.peek());
+                expect(errorOf(() => c())).toBe(first);
+                unrelated.set(1);
+                expect(errorOf(() => c.peek())).toBe(first);
+                expect(computeFn).toHaveBeenCalledOnce();
+
+                source.set(3);
+                expect(c.peek()).toBe(3);
+                expect(computeFn).toHaveBeenCalledTimes(2);
+            });
+
+            it("keeps the error when the first subscriber arrives and after it leaves", () => {
+                const { computeFn, c } = createThrowing();
+                const first = errorOf(() => c.peek());
+                const seen: unknown[] = [];
+
+                const eff = Signal.effect(() => {
+                    seen.push(errorOf(() => c()));
+                });
+                eff.unsubscribe();
+
+                expect(seen).toEqual([first]);
+                expect(seen[0]).toBe(first);
+                expect(errorOf(() => c.peek())).toBe(first);
+                expect(computeFn).toHaveBeenCalledOnce();
+            });
+
+            it("keeps the error inside a batch, also through a dependent computed", () => {
+                const { source, computeFn, c } = createThrowing();
+                const outerFn = vi.fn(() => c() + 1);
+                const outer = Computed.create(outerFn);
+                const unrelated = Signal.state(0);
+                const first = errorOf(() => outer.peek());
+
+                Batcher.run(() => {
+                    expect(errorOf(() => outer.peek())).toBe(first);
+                    unrelated.set(1);
+                    expect(errorOf(() => c.peek())).toBe(first);
+                    expect(errorOf(() => outer.peek())).toBe(first);
+                    expect(computeFn).toHaveBeenCalledOnce();
+                    expect(outerFn).toHaveBeenCalledOnce();
+
+                    source.set(3);
+                    expect(outer.peek()).toBe(4);
+                });
+                expect(outer.peek()).toBe(4);
+            });
         });
 
         it("recomputes and recovers when a dependency read before the throw changes", () => {

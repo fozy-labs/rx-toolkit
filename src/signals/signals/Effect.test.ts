@@ -405,7 +405,7 @@ describe("Effect", () => {
             eff.unsubscribe();
         });
 
-        it("re-runs when a dependency stream errors, reads the error, and resubscribes on its next run", () => {
+        it("re-runs when a dependency stream errors, reads the error, and keeps reading it on its next run", () => {
             const errors$ = new Subject<unknown>();
             let subscriptions = 0;
             const src = SourceSignal.create<number>((subscriber) => {
@@ -430,8 +430,8 @@ describe("Effect", () => {
             expect(subscriptions).toBe(1);
 
             tick.set(1);
-            expect(seen).toEqual([1, "stream-error", 1]);
-            expect(subscriptions).toBe(2);
+            expect(seen).toEqual([1, "stream-error", "stream-error"]);
+            expect(subscriptions).toBe(1);
 
             eff.unsubscribe();
             expect(errors$.observed).toBe(false);

@@ -14,6 +14,7 @@ import {
 } from "rxjs";
 
 import type { DisposableSignal } from "@/signals/types";
+import type { KeepAlive } from "../base/ReceiverNode";
 
 import { Batcher } from "../base/Batcher";
 import { SYMBOL_DISPOSE } from "../base/disposeSymbol";
@@ -367,7 +368,7 @@ describe("Signal.from", () => {
     });
 
     describe("errors", () => {
-        it("rethrows a synchronous source error to the reader and retries on the next read", () => {
+        it("rethrows a synchronous source error to the reader, keeps it for the keepAlive window, then retries", async () => {
             let attempts = 0;
             const source = defer(() => {
                 attempts += 1;
@@ -376,8 +377,120 @@ describe("Signal.from", () => {
             const signal = Signal.from(source);
 
             expect(() => signal.peek()).toThrow("boom");
+            expect(() => signal.peek()).toThrow("boom");
+            expect(attempts).toBe(1);
+
+            await macrotask();
             expect(signal.peek()).toBe(42);
             expect(attempts).toBe(2);
+        });
+
+        describe("the error of a source lives as long as a value would", () => {
+            /** Every subscription is a new upstream the test drives by hand. */
+            function manual(keepAlive: KeepAlive) {
+                const subjects: Subject<number>[] = [];
+                const source = defer(() => {
+                    const subject = new Subject<number>();
+                    subjects.push(subject);
+                    return subject;
+                });
+                return { subjects, signal: Signal.from(source, { default: 0, keepAlive }) };
+            }
+
+            it.each(["none", "microtask", "task", 5, "forever"] as const)(
+                "while observed, no read asks the source again (keepAlive %s)",
+                async (keepAlive) => {
+                    const { subjects, signal } = manual(keepAlive);
+                    const error = new Error("down");
+                    const seen: unknown[] = [];
+                    const read = () => {
+                        try {
+                            return signal();
+                        } catch (caught) {
+                            return caught;
+                        }
+                    };
+                    const effect = Signal.effect(() => {
+                        seen.push(read());
+                    });
+
+                    subjects[0].error(error);
+                    await new Promise((resolve) => setTimeout(resolve, 15));
+
+                    expect(() => signal.peek()).toThrow(error);
+                    expect(() => signal.get()).toThrow(error);
+                    const late = Signal.effect(() => {
+                        seen.push(read());
+                    });
+                    expect(seen).toEqual([0, error, error]);
+                    expect(subjects).toHaveLength(1);
+
+                    // Released after the last observer, as a value is: the next one starts afresh.
+                    effect.unsubscribe();
+                    late.unsubscribe();
+                    await new Promise((resolve) => setTimeout(resolve, 15));
+                    if (keepAlive === "forever") {
+                        expect(() => signal.peek()).toThrow(error);
+                        expect(subjects).toHaveLength(1);
+                    } else {
+                        expect(signal.peek()).toBe(0);
+                        expect(subjects).toHaveLength(2);
+                    }
+                    signal.dispose();
+                },
+            );
+
+            it("a new .obs subscription restarts a failed source, and the readers follow it", () => {
+                const { subjects, signal } = manual("forever");
+                const seen: unknown[] = [];
+                const effect = Signal.effect(() => {
+                    try {
+                        seen.push(signal());
+                    } catch (error) {
+                        seen.push(`E:${(error as Error).message}`);
+                    }
+                });
+                subjects[0].error(new Error("down"));
+
+                const values: number[] = [];
+                const sub = signal.obs.subscribe((v) => values.push(v));
+                expect(subjects).toHaveLength(2);
+                subjects[1].next(7);
+
+                expect(values).toEqual([7]);
+                expect(seen).toEqual([0, "E:down", 0, 7]);
+                expect(signal.peek()).toBe(7);
+                sub.unsubscribe();
+                effect.unsubscribe();
+                signal.dispose();
+            });
+
+            it("a new .obs subscription joins a source that did not fail", () => {
+                const { subjects, signal } = manual("microtask");
+                const first = signal.obs.subscribe();
+                subjects[0].next(1);
+
+                const values: number[] = [];
+                const second = signal.obs.subscribe((v) => values.push(v));
+
+                expect(values).toEqual([1]);
+                expect(subjects).toHaveLength(1);
+                first.unsubscribe();
+                second.unsubscribe();
+            });
+
+            it("obs.pipe(retry()) without a delay restarts the source at once", () => {
+                let attempts = 0;
+                const signal = Signal.from(
+                    defer(() => (++attempts < 4 ? throwError(() => new Error(`fail${attempts}`)) : of(42))),
+                );
+                const values: number[] = [];
+
+                signal.obs.pipe(retry(10)).subscribe((v) => values.push(v));
+
+                expect(values).toEqual([42]);
+                expect(attempts).toBe(4);
+            });
         });
 
         describe("a source that fails synchronously is subscribed once and its error delivered", () => {
@@ -427,7 +540,7 @@ describe("Signal.from", () => {
                 return { subjects, signal: Signal.from(source, { default: 0, keepAlive: "forever" }) };
             }
 
-            it("from a State.obs subscriber of an unrelated state: the next read retries", () => {
+            it("from a State.obs subscriber of an unrelated state: reads get it, a new subscription retries", () => {
                 const { subjects, signal } = fresh();
                 signal();
                 subjects[0].next(5);
@@ -438,12 +551,14 @@ describe("Signal.from", () => {
 
                 logout.set(true);
 
-                expect(signal()).toBe(0);
+                expect(() => signal()).toThrow("x");
+                expect(subjects).toHaveLength(1);
+                signal.obs.subscribe();
                 expect(subjects).toHaveLength(2);
                 sub.unsubscribe();
             });
 
-            it("from a Computed.obs subscriber of an unrelated computed: the next read retries", () => {
+            it("from a Computed.obs subscriber of an unrelated computed: reads get it, a new subscription retries", () => {
                 const { subjects, signal } = fresh();
                 signal();
                 subjects[0].next(5);
@@ -454,12 +569,14 @@ describe("Signal.from", () => {
 
                 s.set(1);
 
-                expect(signal()).toBe(0);
+                expect(() => signal()).toThrow("x");
+                expect(subjects).toHaveLength(1);
+                signal.obs.subscribe();
                 expect(subjects).toHaveLength(2);
                 sub.unsubscribe();
             });
 
-            it("from its own .obs subscriber: the subscriber gets the error, the next read retries", () => {
+            it("from its own .obs subscriber: the subscriber and reads get it, a new subscription retries", () => {
                 const { subjects, signal } = fresh();
                 const got: unknown[] = [];
                 signal.obs.subscribe({
@@ -473,16 +590,21 @@ describe("Signal.from", () => {
                 subjects[0].next(3);
 
                 expect(got).toEqual([3, "E:stop"]);
+                expect(() => signal()).toThrow("stop");
                 expect(subjects).toHaveLength(1);
-                expect(signal()).toBe(0);
+                signal.obs.subscribe();
                 expect(subjects).toHaveLength(2);
             });
         });
 
-        describe.each(["microtask", "forever", "none"] as const)(
-            'an unobserved computed that catches the error retries the source on each read (keepAlive "%s")',
-            (keepAlive) => {
-                it("and gets the value once the source recovers", () => {
+        describe.each([
+            ["none", "retries the source on each read", [-1, -1, -1, 42, 42]],
+            ["microtask", "reads the kept error", [-1, -1, -1, -1, -1]],
+            ["forever", "reads the kept error", [-1, -1, -1, -1, -1]],
+        ] as const)(
+            'an unobserved computed that catches the error (keepAlive "%s")',
+            (keepAlive, behavior, expected) => {
+                it(behavior, () => {
                     let subscriptions = 0;
                     const signal = Signal.from(
                         new Observable<number>((subscriber) => {
@@ -502,14 +624,14 @@ describe("Signal.from", () => {
 
                     const reads = Array.from({ length: 5 }, () => safe.peek());
 
-                    expect(reads).toEqual([-1, -1, -1, 42, 42]);
+                    expect(reads).toEqual(expected);
                     signal.dispose();
                 });
             },
         );
 
-        describe("an error of an observed source: the reactions it wakes read it, a later read retries", () => {
-            it("an effect sees the error once and retries on its next run", () => {
+        describe("an error of an observed source is its state for every reader", () => {
+            it("an effect sees the error, and again on its next run", () => {
                 let subject = new Subject<number>();
                 let subscriptions = 0;
                 const signal = Signal.from(
@@ -536,7 +658,8 @@ describe("Signal.from", () => {
 
                 subject = new Subject<number>();
                 tick.set(1);
-                expect(seen).toEqual([1, "E:late", 2]);
+                expect(seen).toEqual([1, "E:late", "E:late"]);
+                expect(subscriptions).toBe(1);
                 effect.unsubscribe();
             });
 
@@ -588,7 +711,7 @@ describe("Signal.from", () => {
             });
         });
 
-        it("delivers an asynchronous error to .obs subscribers, then resets to cold", () => {
+        it("delivers an asynchronous error to .obs subscribers, keeps it for the keepAlive window, then resets to cold", async () => {
             let attempt$ = new Subject<number>();
             let attempts = 0;
             const source = defer(() => {
@@ -608,6 +731,10 @@ describe("Signal.from", () => {
             expect(caught).toBeInstanceOf(Error);
 
             attempt$ = new Subject<number>(); // a dead Subject replays its error; give the retry a live upstream
+            expect(() => signal.peek()).toThrow("late boom");
+            expect(attempts).toBe(1);
+
+            await macrotask();
             expect(signal.peek()).toBe(0); // reset — the next read retries upstream
             expect(attempts).toBe(2);
         });
@@ -908,15 +1035,17 @@ describe("Signal.from", () => {
                 ["down", "down"],
             ]);
 
-            // A read after the failure retries the upstream: the second connect.
+            // A new subscription retries the failed upstream: the second connect.
+            const sub = signal.obs.subscribe();
             expect(signal()).toBe(10);
 
             expect(midConnect).toBeInstanceOf(SignalCycleError);
-            // The dependent that read the receiver mid-connect keeps the cycle
-            // error until an external change re-triggers it.
-            expect(seen[3]).toEqual([10, "cycle"]);
+            // The cycle error belongs to that read only: the dependent settles on
+            // the value the connect ended with.
+            expect(seen[3]).toEqual([10, 11]);
             w.set(2);
             expect(seen[4]).toEqual([10, 12]);
+            sub.unsubscribe();
             effect.unsubscribe();
         });
 

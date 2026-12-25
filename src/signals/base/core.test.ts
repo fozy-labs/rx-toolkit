@@ -315,7 +315,7 @@ describe("engine robustness", () => {
         e2.unsubscribe();
     });
 
-    it("an upstream that fails on every subscribe is retried per read, not in a loop", () => {
+    it("an upstream that fails on every subscribe does not loop its readers", () => {
         let subscribes = 0;
         const f = Signal.from(
             new Observable<number>((subscriber) => {
